@@ -1,0 +1,101 @@
+name: MinoMasal Instagram Kış Kitapları
+on:
+  push:
+    branches: [main]
+    paths: [instagram_winter/ilk-yayin.txt]
+  schedule:
+    - cron: '0 16,18 * 12,1,2 *'
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: instagram-winter-2026
+  cancel-in-progress: false
+jobs:
+  reel:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Determine Istanbul date and check reservation
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          python -m pip install requests
+          day=$(python instagram_winter/reels.py day)
+          test -n "$day" || exit 0
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/minomasal-winter-$day" --jq 'length')
+          test "$refs" = 0 || exit 0
+          echo "DAY=$day" >> "$GITHUB_ENV"
+          echo "ready=yes" >> "$GITHUB_OUTPUT"
+      - name: Check Instagram connection
+        if: steps.plan.outputs.ready == 'yes'
+        env:
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
+        run: |
+          python - <<'PY'
+          import os,sys
+          sys.path.insert(0,'instagram_winter')
+          import reels
+          user=os.environ['INSTAGRAM_USER_ID']
+          token=os.environ['INSTAGRAM_ACCESS_TOKEN']
+          if not user.isdigit() or not token: raise SystemExit('Instagram bağlantısı eksik')
+          if reels.meta_request('GET',f'{reels.API}/{user}',token,params={'fields':'id'}).get('id')!=user: raise SystemExit('Hesap uyuşmuyor')
+          PY
+      - uses: actions/checkout@v4
+        if: steps.plan.outputs.ready == 'yes'
+        with:
+          ref: 848207470144841338d85fc200b3fde9d20ab875
+          path: engine
+          persist-credentials: false
+      - name: Render locally without paid APIs
+        if: steps.plan.outputs.ready == 'yes'
+        working-directory: engine
+        env:
+          MINOMASAL_OFFLINE_MODE: 'true'
+          MINOMASAL_ALLOW_GENERATION: 'false'
+          MINOMASAL_ALLOW_PAID_API: 'false'
+          MINOMASAL_PUBLISH: 'false'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-color-emoji
+          python -m pip install -r requirements-minomasal.txt -r requirements-book.txt
+          if [[ "$DAY" == 2026-12-20 ]]; then
+            curl -fsSL --retry 2 https://github.com/akaradag88/minomasal-video-hosting/releases/download/minomasal-story-31/minomasal-31.mp4 -o source.mp4
+            python minomasal_asset_recovery.py source.mp4 sample
+            python minomasal_instagram_book.py sample --output ../output
+          else
+            python -m pip install sherpa-onnx==1.12.40
+            curl -fsSL --retry 2 https://github.com/k2-fsa/sherpa-onnx/releases/download/tts-models/vits-piper-tr_TR-fettah-medium.tar.bz2 -o voice.tar.bz2
+            echo "314a9910616fb17be882c77f0bcf76796a1914d4d606f3c984f9094cb9abf1e5  voice.tar.bz2" | sha256sum -c -
+            tar -xf voice.tar.bz2
+            PYTHONPATH=. python ../instagram_winter/calendar_book.py "$DAY"
+            mv "winter/$DAY/output" ../output
+          fi
+      - name: Upload directly to Instagram
+        id: ig
+        if: steps.plan.outputs.ready == 'yes'
+        env:
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
+        run: python instagram_winter/reels.py upload
+      - name: Reserve this date before publication
+        if: steps.plan.outputs.ready == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/minomasal-winter-$DAY" -f sha="$GITHUB_SHA" --silent
+      - name: Publish once
+        if: steps.plan.outputs.ready == 'yes'
+        env:
+          CONTAINER: ${{ steps.ig.outputs.container }}
+          INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
+          INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
+        run: python instagram_winter/reels.py publish
