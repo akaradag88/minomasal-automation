@@ -1,6 +1,6 @@
 """Instagram-only publishing. Never expose the upload or access token in logs."""
 
-import hashlib, json, os, sys, time
+import hashlib, json, os, sys, time, subprocess, re
 from datetime import date, datetime
 from pathlib import Path
 from urllib.parse import urlparse
@@ -71,6 +71,35 @@ def upload(file, day):
         or hashlib.sha256(file.read_bytes()).hexdigest() != report["sha256"]
     ):
         raise RuntimeError("Geçersiz video")
+    # Keep every H.264 packet intact. Leave headroom under the 128 kbit/s AAC target.
+    original = file
+    file = original.with_name("reels.mp4")
+    subprocess.run(
+        [
+            "ffmpeg",
+            "-v",
+            "error",
+            "-y",
+            "-i",
+            original,
+            "-map",
+            "0:v:0",
+            "-map",
+            "0:a:0",
+            "-c:v",
+            "copy",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "120k",
+            "-ar",
+            "48000",
+            "-movflags",
+            "+faststart",
+            file,
+        ],
+        check=True,
+    )
     token = os.environ["INSTAGRAM_ACCESS_TOKEN"]
     user = os.environ["INSTAGRAM_USER_ID"]
     if not user.isdigit() or not token:
@@ -117,13 +146,15 @@ def upload(file, day):
         except (requests.RequestException, ValueError):
             raise RuntimeError("Meta dosya aktarımı tamamlanamadı") from None
     for _ in range(25):
-        status = meta_request(
-            "GET", f"{API}/{container}", token, params={"fields": "status_code"}
-        )["status_code"]
+        detail = meta_request(
+            "GET", f"{API}/{container}", token, params={"fields": "status_code,status"}
+        )
+        status = detail["status_code"]
         if status == "FINISHED":
             break
         if status in ("ERROR", "EXPIRED", "PUBLISHED"):
-            raise RuntimeError("Instagram durumu " + status)
+            codes = re.findall(r"\b[0-9]{3,8}\b", detail.get("status", ""))
+            raise RuntimeError("Instagram durumu " + status + " kod " + ",".join(codes))
         time.sleep(20)
     else:
         raise RuntimeError("İşleme zaman aşımı")
@@ -147,10 +178,10 @@ def publish(container):
     if urlparse(link).hostname in ("instagram.com", "www.instagram.com"):
         with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
             print(link, file=stream)
-        print(link)
+        print("::notice title=Reels::" + link)
 
 
-if __name__ == "__main__":
+def main():
     day = select(
         datetime.now(ZoneInfo("Europe/Istanbul")), os.environ["GITHUB_EVENT_NAME"]
     )
@@ -171,3 +202,11 @@ if __name__ == "__main__":
             print("container=" + value, file=stream)
     elif mode == "publish":
         publish(os.environ["CONTAINER"])
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except RuntimeError as exc:
+        print("::error title=Instagram::" + str(exc))
+        raise SystemExit(1)
