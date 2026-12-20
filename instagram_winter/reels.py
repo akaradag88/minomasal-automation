@@ -1,0 +1,173 @@
+"""Instagram-only publishing. Never expose the upload or access token in logs."""
+
+import hashlib, json, os, sys, time
+from datetime import date, datetime
+from pathlib import Path
+from urllib.parse import urlparse
+from zoneinfo import ZoneInfo
+import requests
+
+API = "https://graph.facebook.com/v26.0"
+ROOT = Path(__file__).resolve().parent
+FIRST = date(2026, 12, 21)
+LAST = date(2027, 2, 1)
+INTRO = "2026-12-20"
+
+
+def select(now, event):
+    day = now.date()
+    if event == "push" and day.isoformat() != INTRO:
+        return None
+    if day.isoformat() == INTRO:
+        return INTRO
+    if FIRST <= day <= LAST and now.hour >= 19:
+        return day.isoformat()
+    return None
+
+
+def metadata(day):
+    if day == INTRO:
+        return "Kıskanç Küçük Kedi", "Kitty kıskanınca ne yaptı? 🐾"
+    idx = (date.fromisoformat(day) - FIRST).days
+    if not 0 <= idx < 43:
+        raise ValueError("Takvim dışı")
+    role, title, *pages = (
+        (ROOT / "masallar.txt").read_text().splitlines()[idx].split("|")
+    )
+    return title, pages[-1]
+
+
+def meta_request(method, url, token, **kwargs):
+    try:
+        response = requests.request(
+            method,
+            url,
+            headers={"Authorization": "Bearer " + token},
+            allow_redirects=False,
+            timeout=120,
+            **kwargs,
+        )
+        result = response.json()
+    except (ValueError, requests.RequestException):
+        raise RuntimeError("Meta bağlantısı veya yanıtı doğrulanamadı") from None
+    if not response.ok or "error" in result:
+        error = result.get("error", {})
+        raise RuntimeError(
+            f"Meta HTTP {response.status_code}, kod {error.get('code')}, alt kod {error.get('error_subcode')}"
+        )
+    return result
+
+
+def upload(file, day):
+    title, question = metadata(day)
+    report = json.loads(file.with_name("render_report.json").read_text())
+    if (
+        report["title"] != title
+        or report["status"] != "rendered"
+        or report["black"]
+        or report["freeze"]
+        or (report["width"], report["height"]) != (1080, 1920)
+        or report["av_delta"] > 0.044
+        or hashlib.sha256(file.read_bytes()).hexdigest() != report["sha256"]
+    ):
+        raise RuntimeError("Geçersiz video")
+    token = os.environ["INSTAGRAM_ACCESS_TOKEN"]
+    user = os.environ["INSTAGRAM_USER_ID"]
+    if not user.isdigit() or not token:
+        raise RuntimeError("Instagram bağlantısı eksik")
+    caption = f"{title} 📖\n\n{question}\n\n#MinoMasal #ÇocukMasalları #MasalKitabı"
+    created = meta_request(
+        "POST",
+        f"{API}/{user}/media",
+        token,
+        data=dict(
+            media_type="REELS",
+            upload_type="resumable",
+            thumb_offset=3000,
+            caption=caption,
+        ),
+    )
+    container = created["id"]
+    uri = created.get(
+        "uri", f"https://rupload.facebook.com/ig-api-upload/v26.0/{container}"
+    )
+    parsed = urlparse(uri)
+    if (
+        parsed.scheme != "https"
+        or parsed.netloc != "rupload.facebook.com"
+        or not parsed.path.endswith("/" + container)
+    ):
+        raise RuntimeError("Beklenmeyen Meta yükleme adresi")
+    with file.open("rb") as stream:
+        try:
+            r = requests.post(
+                uri,
+                data=stream,
+                headers={
+                    "Authorization": "OAuth " + token,
+                    "offset": "0",
+                    "file_size": str(file.stat().st_size),
+                    "Content-Type": "application/octet-stream",
+                },
+                timeout=240,
+                allow_redirects=False,
+            )
+            if not r.ok or not r.json().get("success"):
+                raise RuntimeError(f"Meta yükleme hatası HTTP {r.status_code}")
+        except (requests.RequestException, ValueError):
+            raise RuntimeError("Meta dosya aktarımı tamamlanamadı") from None
+    for _ in range(25):
+        status = meta_request(
+            "GET", f"{API}/{container}", token, params={"fields": "status_code"}
+        )["status_code"]
+        if status == "FINISHED":
+            break
+        if status in ("ERROR", "EXPIRED", "PUBLISHED"):
+            raise RuntimeError("Instagram durumu " + status)
+        time.sleep(20)
+    else:
+        raise RuntimeError("İşleme zaman aşımı")
+    return container
+
+
+def publish(container):
+    if not container.isdigit():
+        raise ValueError("Geçersiz kayıt")
+    token = os.environ["INSTAGRAM_ACCESS_TOKEN"]
+    user = os.environ["INSTAGRAM_USER_ID"]
+    post = meta_request(
+        "POST", f"{API}/{user}/media_publish", token, data={"creation_id": container}
+    )
+    if not post.get("id"):
+        raise RuntimeError("Yayın belirsiz, elle doğrulayın")
+    print("Instagram yayın kimliği", post["id"])
+    link = meta_request(
+        "GET", f"{API}/{post['id']}", token, params={"fields": "permalink"}
+    )["permalink"]
+    if urlparse(link).hostname in ("instagram.com", "www.instagram.com"):
+        with open(os.environ["GITHUB_STEP_SUMMARY"], "a") as stream:
+            print(link, file=stream)
+        print(link)
+
+
+if __name__ == "__main__":
+    day = select(
+        datetime.now(ZoneInfo("Europe/Istanbul")), os.environ["GITHUB_EVENT_NAME"]
+    )
+    mode = sys.argv[1]
+    if mode == "day":
+        print(day or "")
+    elif (
+        not day
+        or day != os.environ["DAY"]
+        or os.environ["GITHUB_REF"] != "refs/heads/main"
+    ):
+        raise RuntimeError("Tarih veya dal doğrulanamadı")
+    elif mode == "upload":
+        value = upload(Path("output/instagram_book.mp4"), day)
+        if not value.isdigit():
+            raise ValueError("Geçersiz medya kimliği")
+        with open(os.environ["GITHUB_OUTPUT"], "a") as stream:
+            print("container=" + value, file=stream)
+    elif mode == "publish":
+        publish(os.environ["CONTAINER"])
