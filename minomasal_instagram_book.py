@@ -214,6 +214,26 @@ def frames(story, images, times, c):
 
 
 def render(folder, out, c):
+    started = time.monotonic()
+    out.mkdir(exist_ok=True, parents=True)
+    path = out / "render_report.json"
+    save(path, dict(status="pending", calls=counters(), cost=None))
+    try:
+        return _render(folder, out, c)
+    except Exception as exc:
+        report = json.loads(path.read_text())
+        report.update(
+            status=(
+                "waiting_for_assets" if isinstance(exc, FileNotFoundError) else "failed"
+            ),
+            error=type(exc).__name__,
+            elapsed=time.monotonic() - started,
+        )
+        save(path, report)
+        raise
+
+
+def _render(folder, out, c):
     start = time.monotonic()
     out.mkdir(exist_ok=True, parents=True)
     story = json.loads((folder / "hikaye.json").read_text())
@@ -237,6 +257,8 @@ def render(folder, out, c):
     save(out / "render_report.json", report)
     if missing:
         raise FileNotFoundError(", ".join(missing))
+    if not texts or any(not t.strip() for t in texts):
+        raise ValueError("Sahne metni eksik")
     times, source = bounds(folder, texts, wav)
     fps = c["fps"]
     with tempfile.TemporaryDirectory(dir=out) as td:
@@ -269,7 +291,7 @@ def render(folder, out, c):
             classic.make_ass(ass, cues)
             ass.write_text(
                 ass.read_text().replace(
-                    "100,160,420", f"100,{c['safe_right']},{max(475,c['safe_bottom'])}"
+                    "100,160,420", f"100,{c['safe_right']},{c['safe_bottom']+315}"
                 )
             )
             args += ["-vf", "ass=text.ass"]

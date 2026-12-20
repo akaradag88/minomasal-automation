@@ -75,6 +75,7 @@ class Tests(unittest.TestCase):
             os.environ,
             MINOMASAL_OFFLINE_MODE="false",
             MINOMASAL_ALLOW_GENERATION="true",
+            MINOMASAL_ALLOW_PAID_API="",
         ), patch.object(
             classic, "gemini_text", return_value=('{"score":8}', None)
         ) as api:
@@ -131,6 +132,119 @@ class Tests(unittest.TestCase):
             self.assertEqual(
                 book.bounds(self.root, ["a", "b", "c"], None)[0], [0, 5, 11, 20]
             )
+
+    def test_platform_routing(self):
+        import hashlib, contextlib
+        import minomasal_dual_publish as pub
+
+        stage = self.root / "stage"
+        stage.mkdir()
+        classic_file = stage / "masal_short.mp4"
+        classic_file.write_bytes(b"classic")
+        with patch.dict(os.environ, MINOMASAL_INSTAGRAM_RENDER_MODE="classic"):
+            self.assertEqual(pub.instagram_video(stage, {}), classic_file)
+        video = stage / "instagram_book.mp4"
+        video.write_bytes(b"book")
+        digest = hashlib.sha256(video.read_bytes()).hexdigest()
+        meta = dict(
+            number=1,
+            title="Test",
+            topic=classic.KONULAR[0],
+            instagram_mode="storybook",
+            instagram_sha256=digest,
+        )
+        cache.save(stage / "metadata.json", meta)
+        cache.save(
+            stage / "render_report.json",
+            dict(
+                status="rendered",
+                width=1080,
+                height=1920,
+                sha256=digest,
+                freeze=0,
+                black=0,
+            ),
+        )
+        db = {"schema_version": 1, "stories": {}}
+        file = self.root / "ledger.json"
+        cache.save(file, db)
+
+        def save_db(data, *args):
+            cache.save(file, data)
+
+        variables = dict(
+            MINOMASAL_INSTAGRAM_RENDER_MODE="storybook",
+            MINOMASAL_BOOK_APPROVED_SHA256=digest,
+            MINOMASAL_OFFLINE_MODE="false",
+            MINOMASAL_PUBLISH="true",
+            PUBLISH_ENABLED="true",
+            MINOMASAL_YOUTUBE_PRIVACY="public",
+        )
+        for k in (
+            "YOUTUBE_CLIENT_ID",
+            "YOUTUBE_CLIENT_SECRET",
+            "YOUTUBE_REFRESH_TOKEN",
+            "INSTAGRAM_ACCESS_TOKEN",
+            "INSTAGRAM_USER_ID",
+            "MINOMASAL_HOSTING_TOKEN",
+        ):
+            variables[k] = "mock"
+        with contextlib.chdir(self.root), patch.dict(
+            os.environ, variables
+        ), patch.object(pub, "LEDGER", file), patch.object(
+            pub, "save", side_effect=save_db
+        ), patch.object(
+            pub, "duration", return_value=68
+        ), patch.object(
+            pub, "upload_youtube", return_value="mock"
+        ) as youtube, patch.object(
+            pub,
+            "graph",
+            side_effect=[
+                {"id": "container"},
+                {"status_code": "FINISHED"},
+                {"id": "post"},
+            ],
+        ) as graph, patch.object(
+            pub.subprocess, "run"
+        ) as gh, patch(
+            "sys.argv", ["mock", "--stage", str(stage), "--number", "1"]
+        ):
+            gh.return_value.returncode = 1
+            pub.main()
+            pub.main()
+            youtube.assert_called_once_with(classic_file, "Test", classic.KONULAR[0])
+            self.assertEqual(graph.call_count, 3)
+            record = ledger.read(file)["stories"]["1"]
+            self.assertTrue(record["video_asset"]["url"].endswith("/minomasal-1.mp4"))
+            self.assertEqual(
+                record["instagram_book_asset"]["url"],
+                graph.call_args_list[0].args[2]["video_url"],
+            )
+            self.assertTrue(
+                record["instagram_book_asset"]["url"].endswith("/instagram-book-1.mp4")
+            )
+            video.write_bytes(b"corrupt")
+            with self.assertRaises(RuntimeError):
+                pub.instagram_video(stage, meta)
+
+    def test_render_no_ledger_changes(self):
+        checksum = ledger.LEDGER.read_bytes()
+        cache.save(
+            self.root / "hikaye.json",
+            dict(title="Çiçek", scenes=[dict(narration="Öykü")]),
+        )
+        folder = self.root / "gorseller"
+        folder.mkdir()
+        Image.new("RGB", (500, 740), "teal").save(folder / "01.jpg")
+        with wave.open(str(self.root / "ses_tam.wav"), "wb") as f:
+            f.setparams((1, 2, 24000, 0, "NONE", ""))
+            f.writeframes(bytes(48000 * 4))
+        self.c.update(cover_duration=1, ending_duration=1, music_enabled=True)
+        book.render(self.root, self.root, self.c)
+        self.assertEqual(checksum, ledger.LEDGER.read_bytes())
+        self.http.assert_not_called()
+        self.assertEqual(ledger.read(self.root / "render_report.json")["frames"], 96)
 
 
 if __name__ == "__main__":

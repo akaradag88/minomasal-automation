@@ -144,6 +144,16 @@ async def main():
         "mode": "daily_staging",
     }
 
+    mode = os.getenv("MINOMASAL_INSTAGRAM_RENDER_MODE", "classic")
+    if mode not in ("classic", "storybook"):
+        raise ValueError("Bilinmeyen Instagram modu")
+    if mode == "storybook":
+        from minomasal_instagram_book import config, render
+        render(video.parent, STAGING, config())
+        report = json.loads((STAGING / "render_report.json").read_text())
+        metadata["instagram_mode"] = mode
+        metadata["instagram_sha256"] = report["sha256"]
+
     (STAGING / "metadata.json").write_text(
         json.dumps(metadata, ensure_ascii=False, indent=2)
         + "\n",

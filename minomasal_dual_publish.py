@@ -4,6 +4,7 @@ Uses an existing staging artifact (video + metadata); never generates a differen
 Requires explicit PUBLISH_ENABLED=true. Commits state before/after each external call.
 """
 import argparse
+import hashlib
 import json
 import os
 import subprocess
@@ -69,6 +70,25 @@ def graph(method, path, params):
             raise RuntimeError(f'Instagram HTTP {exc.code}') from None
 
 
+def instagram_video(stage, meta):
+    mode = os.getenv("MINOMASAL_INSTAGRAM_RENDER_MODE", "classic")
+    if mode != meta.get("instagram_mode", "classic"):
+        raise RuntimeError("Instagram staging mode mismatch")
+    if mode == "classic":
+        return stage / "masal_short.mp4"
+    if mode != "storybook":
+        raise ValueError("Unknown Instagram render mode")
+    video = stage / "instagram_book.mp4"
+    report = json.loads((stage / "render_report.json").read_text())
+    digest = hashlib.sha256(video.read_bytes()).hexdigest()
+    if (report.get("status") != "rendered" or report.get("sha256") != digest
+            or meta.get("instagram_sha256") != digest or report.get("freeze")
+            or report.get("black") or report.get("width") != 1080
+            or report.get("height") != 1920 or duration(video) <= 1):
+        raise RuntimeError("Unverified Instagram book")
+    return video
+
+
 def main():
     p = argparse.ArgumentParser()
     p.add_argument('--stage', default='staging')
@@ -77,6 +97,7 @@ def main():
     stage = Path(args.stage)
     meta = json.loads((stage / 'metadata.json').read_text(encoding='utf-8'))
     video = stage / 'masal_short.mp4'
+    ig_video = instagram_video(stage, meta)
     ledger = json.loads(LEDGER.read_text(encoding='utf-8'))
     validate(ledger)
     n = args.number
@@ -92,9 +113,13 @@ def main():
     for platform in ('youtube', 'instagram'):
         if row[platform]['status'] not in ('pending', 'published'):
             raise RuntimeError(f'{platform}: {row[platform]["status"]}; manual reconciliation required')
-    if os.environ.get('PUBLISH_ENABLED') != 'true':
+    if (os.environ.get('PUBLISH_ENABLED') != 'true'
+            or os.getenv('MINOMASAL_OFFLINE_MODE', '').lower() == 'true'
+            or os.getenv('MINOMASAL_PUBLISH','true').lower() != 'true'):
         print('DRY RUN PASS: staged video and ledger validated; no upload')
         return
+    if ig_video != video and os.getenv('MINOMASAL_BOOK_APPROVED_SHA256') != meta['instagram_sha256']:
+        raise RuntimeError('Explicit approval of this Instagram book required')
     if os.environ.get('MINOMASAL_YOUTUBE_PRIVACY') != 'public':
         raise RuntimeError('YouTube privacy must be explicitly public')
     for name in ('YOUTUBE_CLIENT_ID', 'YOUTUBE_CLIENT_SECRET', 'YOUTUBE_REFRESH_TOKEN', 'INSTAGRAM_ACCESS_TOKEN', 'INSTAGRAM_USER_ID', 'MINOMASAL_HOSTING_TOKEN'):
@@ -120,17 +145,25 @@ def main():
     # Host video in public GitHub Release, preserving it on any error.
     tag = f'minomasal-story-{n}'
     filename = f'minomasal-{n}.mp4'
-    hosted = Path(filename)
-    if not hosted.exists():
-        hosted.write_bytes(video.read_bytes())
+    files = []
+    for source, name in [(video, filename)] + ([(ig_video, f'instagram-book-{n}.mp4')] if ig_video != video else []):
+        hosted = Path(name)
+        if hosted.exists() and hosted.read_bytes() != source.read_bytes():
+            raise RuntimeError('Hosting file mismatch')
+        if not hosted.exists():
+            hosted.write_bytes(source.read_bytes())
+        files.append(name)
     token = os.environ['MINOMASAL_HOSTING_TOKEN']
     env = {**os.environ, 'GH_TOKEN': token}
     exists = subprocess.run(['gh', 'release', 'view', tag, '--repo', HOST], env=env, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL).returncode == 0
     if exists:
         raise RuntimeError(f'Hosting release {tag} already exists; verify asset manually to avoid mismatched video')
-    subprocess.run(['gh', 'release', 'create', tag, filename, '--repo', HOST, '--title', f'MinoMasal story {n}', '--notes', 'Instagram processing asset', '--prerelease'], env=env, check=True)
+    subprocess.run(['gh', 'release', 'create', tag, *files, '--repo', HOST, '--title', f'MinoMasal story {n}', '--notes', 'Instagram processing asset', '--prerelease'], env=env, check=True)
     url = f'https://github.com/{HOST}/releases/download/{tag}/{filename}'
     row['video_asset'] = {'url': url, 'release_tag': tag}
+    if ig_video != video:
+        url = f'https://github.com/{HOST}/releases/download/{tag}/{files[1]}'
+        row['instagram_book_asset'] = {'url': url, 'release_tag': tag, 'sha256': meta['instagram_sha256']}
     save(ledger, f'Record hosted asset {n}')
     ig['status'] = 'ambiguous'
     save(ledger, f'Mark Instagram publish attempt for story {n}')

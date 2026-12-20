@@ -27,6 +27,8 @@ jobs:
   produce-and-publish:
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      MINOMASAL_INSTAGRAM_RENDER_MODE: ${{ vars.MINOMASAL_INSTAGRAM_RENDER_MODE || 'classic' }}
     steps:
       - name: Checkout latest ledger
         uses: actions/checkout@v4
@@ -42,6 +44,23 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-dejavu-core
           python -m pip install -r requirements-minomasal.txt
           python -m pip install google-api-python-client google-auth google-auth-httplib2
+          if [[ "$MINOMASAL_INSTAGRAM_RENDER_MODE" == storybook ]]; then
+            python -m pip install -r requirements-book.txt
+          fi
+      - uses: actions/cache/restore@v4
+        with:
+          path: minomasal.tar.gpg
+          key: minomasal-private-v2-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: minomasal-private-v2-
+      - name: Restore encrypted assets
+        env:
+          CACHE_KEY: ${{ secrets.MINOMASAL_CACHE_KEY }}
+        run: |
+          if [[ -s minomasal.tar.gpg ]]; then
+            test -n "$CACHE_KEY" || exit 1
+            gpg --batch --pinentry-mode loopback --passphrase-fd 0 --output "$RUNNER_TEMP/assets.tar" --decrypt minomasal.tar.gpg <<< "$CACHE_KEY"
+            tar -xf "$RUNNER_TEMP/assets.tar" minomasal_data
+          fi
       - name: Generate next video from ledger
         id: stage
         env:
@@ -51,8 +70,24 @@ jobs:
           MINOMASAL_YOUTUBE_UPLOAD: 'false'
           MINOMASAL_FORCE_NUMBER: ${{ github.event_name == 'workflow_dispatch' && inputs.number || '' }}
         run: python minomasal_daily_live.py
-      - name: Save review files to a GitHub pre-release (no Actions artifact quota)
-        if: always()
+      - name: Encrypt progress even on quota failure
+        id: checkpoint
+        if: always() && steps.stage.outcome != 'skipped'
+        env:
+          CACHE_KEY: ${{ secrets.MINOMASAL_CACHE_KEY }}
+        run: |
+          if [[ -n "$CACHE_KEY" && -d minomasal_data ]]; then
+            tar --exclude='*.tmp' --exclude='*.mp4' -cf "$RUNNER_TEMP/checkpoint.tar" minomasal_data
+            gpg --yes --batch --pinentry-mode loopback --passphrase-fd 0 --symmetric --output minomasal.tar.gpg "$RUNNER_TEMP/checkpoint.tar" <<< "$CACHE_KEY"
+            echo 'ready=true' >> "$GITHUB_OUTPUT"
+          fi
+      - uses: actions/cache/save@v4
+        if: always() && steps.checkpoint.outputs.ready == 'true'
+        with:
+          path: minomasal.tar.gpg
+          key: minomasal-private-v2-${{ github.run_id }}-${{ github.run_attempt }}
+      - name: Save review files to a private GitHub pre-release
+        if: success() && github.event.repository.private && steps.checkpoint.outputs.ready != 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -96,6 +131,7 @@ jobs:
         if: steps.stage.outputs.number != '' && (github.event_name == 'schedule' || inputs.publish == 'YES')
         env:
           PUBLISH_ENABLED: 'true'
+          MINOMASAL_BOOK_APPROVED_SHA256: ${{ vars.MINOMASAL_BOOK_APPROVED_SHA256 }}
           MINOMASAL_YOUTUBE_PRIVACY: public
           YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
           YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}

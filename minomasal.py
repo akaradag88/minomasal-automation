@@ -114,7 +114,7 @@ KONULAR = ['Paylaşmayı Öğrenen Sincap', 'Yalan Söyleyen Küçük Tilki',
     'Doğayı Kurtaran Küçük Kahramanlar'
 ]
 
-import asyncio, hashlib, json, math, os, re, subprocess, time, wave
+import asyncio, hashlib, inspect, json, math, os, re, subprocess, time, wave
 from pathlib import Path
 from urllib.parse import quote
 import numpy as np
@@ -316,7 +316,9 @@ def cf_generate(prompt, refs, seed, width, height):
             if r.headers.get('content-type', '').startswith('image/'): raw = r.content
             else:
                 j = r.json()
-                if not j.get('success', True): raise RuntimeError('Cloudflare hata: ' + _clean_err(r))
+                if not j.get('success', True):
+                    assets.check_limit(r.status_code, _clean_err(r))
+                    raise RuntimeError('Cloudflare hata: ' + _clean_err(r))
                 raw = base64.b64decode(j['result']['image'])
             im = Image.open(io.BytesIO(raw)); im.load(); return im.convert('RGB')
         msg = _clean_err(r)
@@ -350,7 +352,7 @@ def judge(image, expected, anchors, visual=''):
 def character_anchor(cid, c, folder):
     """Karakterin referans görseli: önce kalıcı kart, sonra bu videonun önbelleği, yoksa sabit seed ile üretilir."""
     sheet = CHAR_SHEET_DIR / f'{cid}.png'
-    if sheet.is_file(): return Image.open(sheet).convert('RGB')
+    if assets.valid_image(sheet): return Image.open(sheet).convert('RGB')
     path = folder / f'{cid}-{assets.key([c, STYLE_LOCK, CF_MODEL, QC_MODELS])[:16]}.png'
     if assets.valid_image(path): return Image.open(path).convert('RGB')
     prompt = (f"Character reference picture of {c['name']}. {c['appearance_en']} Single character only, full body, centered, "
@@ -393,7 +395,7 @@ def make_images(story, folder, key=None, model=None, local=''):
     if local and len(supplied) != len(story['scenes']): raise ValueError('Yüklenen görsel sayısı sahne sayısına eşit olmalı; 01.jpg, 02.jpg… adlandırın.')
     bible = load_bible()['characters']; ids = story.get('char_ids') or []
     cache = folder.parent / 'karakterler'; anchors = {}
-    if ids and not supplied:
+    if ids and not supplied and any(not assets.valid_image(folder / f'{i+1:02}.jpg') for i in range(len(story['scenes']))):
         for cid in ids:
             anchors[cid] = character_anchor(cid, bible[cid], cache)
             print(f'Karakter kartı hazır: {bible[cid]["name"]}')
@@ -494,10 +496,21 @@ async def voices(story, folder):
     """Tüm masal TEK Gemini TTS isteğiyle seslendirilir (ücretsiz katman günde 10 istek), sonra sahnelere bölünür."""
     folder.mkdir(parents=True, exist_ok=True)
     n = len(story['scenes']); audios = [folder / f'ses_{i+1:02}.mp3' for i in range(n)]
-    if not all(a.exists() for a in audios):
+    def usable(p):
+        if not p.is_file(): return False
+        try:
+            return duration(p)>0 and not run(['ffmpeg','-v','error','-xerror','-i',p,'-f','null','-'])
+        except (ValueError, RuntimeError):
+            return False
+    try:
+        cuts = json.loads((folder / 'ses_kesim.json').read_text())['cuts']
+        valid_cuts = len(cuts)==n-1 and all(a < b for a,b in zip([0]+cuts,cuts+[duration(folder/'ses_tam.wav')]))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        valid_cuts = False
+    if not valid_cuts or not usable(folder / 'ses_tam.wav') or not all(usable(a) for a in audios):
         texts = [s['narration'].strip() for s in story['scenes']]
         full = folder / 'ses_tam.wav'
-        if not full.exists(): full.write_bytes(await asyncio.to_thread(tts_scene, '\n\n'.join(texts)))
+        if not usable(full): assets.atomic(full, await asyncio.to_thread(tts_scene, '\n\n'.join(texts)))
         total = duration(full); sil = _silences(full); cuts = plan_cuts(texts, total, sil)
         bounds = [0.0] + cuts + [total]
         save_json(folder / 'ses_kesim.json', {'total': round(total, 2), 'cuts': [round(c, 2) for c in cuts], 'silences': [[round(x, 2), round(y, 2)] for x, y, _ in sil]})
@@ -669,7 +682,11 @@ async def produce(topic, supplied_story=None):
     
     started = time.monotonic()
     assets.calls = assets.counters()
-    story = validate(supplied_story) if supplied_story else create_story(topic)
+    try:
+        story = validate(supplied_story) if supplied_story else create_story(topic)
+    except Exception as exc:
+        assets.save(ROOT/'story_status.json',dict(status='quota_exceeded' if isinstance(exc,assets.Quota) else 'failed',calls=assets.calls,cost=None,elapsed=time.monotonic()-started))
+        raise
 
     from minomasal_masalsi_kopru import prepare_story_for_render
     story = prepare_story_for_render(
@@ -678,17 +695,22 @@ async def produce(topic, supplied_story=None):
     )
     story.setdefault('char_ids', ids_for_topic(topic))
 
-    identity={'story':story,'voice':SES,'rate':SES_HIZI,'image_model':GORSEL_MODELI,'seed':SEED,'local':GORSel_KLASORU,'music_files':{k:hashlib.sha256((MUZIK_KLASORU / v).read_bytes()).hexdigest()[:12] if (MUZIK_KLASORU / v).is_file() else 'missing' for k,v in MUZIK_DOSYALARI.items()},'music_level':MUZIK_SEVIYESI,'sfx':SFX_KLASORU,'fps':FPS,'channel':KANAL_ADI,'engine':6, 'settings':[CF_MODEL, TTS_MODEL, TTS_STYLE, STYLE_LOCK, QC_MODELS, IMG_W, IMG_H, QC_MIN_ACCEPT, QC_MIN_FLOOR, SCENE_ATTEMPTS, load_bible(), assets.key(__import__('inspect').getsource(scene_prompt)), {p.name:assets.key(p.read_bytes()) for d in [CHAR_SHEET_DIR, Path(GORSel_KLASORU) if GORSel_KLASORU else CHAR_SHEET_DIR] for p in d.glob('*') if p.is_file()}]}
+    identity={'story':story,'voice':SES,'rate':SES_HIZI,'image_model':GORSEL_MODELI,'seed':SEED,'local':GORSel_KLASORU,'music_files':{k:hashlib.sha256((MUZIK_KLASORU / v).read_bytes()).hexdigest()[:12] if (MUZIK_KLASORU / v).is_file() else 'missing' for k,v in MUZIK_DOSYALARI.items()},'music_level':MUZIK_SEVIYESI,'sfx':SFX_KLASORU,'fps':FPS,'channel':KANAL_ADI,'engine':6, 'settings':[CF_MODEL, TTS_MODEL, TTS_STYLE, STYLE_LOCK, QC_MODELS, IMG_W, IMG_H, QC_MIN_ACCEPT, QC_MIN_FLOOR, SCENE_ATTEMPTS, load_bible(), assets.key(inspect.getsource(scene_prompt)), {p.name:assets.key(p.read_bytes()) for d in [CHAR_SHEET_DIR, Path(GORSel_KLASORU) if GORSel_KLASORU else CHAR_SHEET_DIR] for p in d.glob('*') if p.is_file()}]}
     fingerprint=hashlib.sha256(json.dumps(identity,ensure_ascii=False,sort_keys=True).encode()).hexdigest()[:12]
     folder=(ROOT/fingerprint).resolve(); folder.mkdir(parents=True,exist_ok=True)
     save_json(folder/'hikaye.json',story)
     complete=folder/'tamam.json'; final=folder/'masal_short.mp4'
-    if complete.exists() and final.exists() and duration(final)>1:
-        print('Önceden tamamlandı:',final); return final
     n = len(story['scenes'])
     initial = {i for i in range(1,n+1) if assets.valid_image(folder/'gorseller'/f'{i:02}.jpg')}
     def record(status, elapsed=0):
         assets.state(folder, n, status, initial, started, elapsed)
+    if complete.exists() and final.exists() and len(initial)==n:
+        try:
+            if duration(final)>1 and json.loads(complete.read_text()).get('digest') == hashlib.sha256(final.read_bytes()).hexdigest():
+                record('rendered')
+                return final
+        except (ValueError, RuntimeError):
+            pass
     record('generating')
     try:
         audios=await voices(story,folder)
@@ -700,12 +722,14 @@ async def produce(topic, supplied_story=None):
     except Exception as exc:
         record('quota_exceeded' if isinstance(exc, assets.Quota) else 'failed')
         raise
-    save_json(complete,{'title':story['title'],'duration':duration(final),'video':str(final)})
+    save_json(complete,{'digest':hashlib.sha256(final.read_bytes()).hexdigest(),'title':story['title'],'duration':duration(final),'video':str(final)})
     print('Video hazır:',final); return final
 
 
 def upload_youtube(video, title, topic):
     """Upload to YouTube with configured visibility; return video ID."""
+    if os.getenv('MINOMASAL_OFFLINE_MODE','').lower()=='true' or os.getenv('MINOMASAL_PUBLISH','true').lower()!='true':
+        raise RuntimeError('Yayın kapalı')
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
     from googleapiclient.discovery import build

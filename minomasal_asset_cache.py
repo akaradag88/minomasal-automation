@@ -26,6 +26,7 @@ def guard():
     if (
         os.getenv("MINOMASAL_OFFLINE_MODE", "").lower() == "true"
         or os.getenv("MINOMASAL_ALLOW_GENERATION", "true").lower() != "true"
+        or os.getenv("MINOMASAL_ALLOW_PAID_API", "").lower() == "false"
     ):
         raise FileNotFoundError("Çevrimdışı üretim kapalı, önbellekte varlık yok")
 
@@ -66,8 +67,11 @@ def valid_image(path):
 def cached(kind, settings):
     def deco(fn):
         @wraps(fn)
-        def call(*args):
-            identity = [inspect.getsource(fn), settings(), args]
+        def call(*args, **kwargs):
+            params = inspect.signature(fn).bind(*args, **kwargs)
+            params.apply_defaults()
+            params.arguments.pop("key", None)
+            identity = [inspect.getsource(fn), settings(), params.arguments]
             path = fn.__globals__["ROOT"] / "objects" / kind / key(identity)
 
             def decode(raw):
@@ -93,7 +97,7 @@ def cached(kind, settings):
                 except (ValueError, OSError, wave.Error, EOFError):
                     pass
             guard()
-            result = fn(*args)
+            result = fn(*args, **kwargs)
             if kind == "qc" and result[0] is None:
                 return result
             if kind == "image":
