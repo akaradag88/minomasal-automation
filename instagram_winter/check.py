@@ -34,9 +34,12 @@ def check():
         reels, "meta_request", side_effect=[{"id": "77"}, {"status_code": "FINISHED"}]
     ) as meta, patch.object(
         reels.requests, "post"
-    ) as post:
+    ) as post, patch.object(
+        reels.subprocess, "run"
+    ):
         file = Path(td) / "instagram_book.mp4"
         file.write_bytes(b"test")
+        file.with_name("reels.mp4").write_bytes(b"mock")
         save(
             file.with_name("render_report.json"),
             dict(
