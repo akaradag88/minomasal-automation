@@ -156,61 +156,11 @@ def upload(file, day):
         )["status_code"]
         if status == "FINISHED":
             return container
-        error = reply.get("error", reply)
-        if not isinstance(error, dict):
-            error = {}
-        codes = [
-            str(error[k])
-            for k in ("code", "error_subcode", "error_code")
-            if str(error.get(k, "")).isdigit()
-        ]
-        # Report known diagnostic vocabulary only. Never print raw errors/credentials.
-        hints = [
-            x
-            for x in (
-                "timeout",
-                "timed out",
-                "invalid",
-                "token",
-                "oauth",
-                "permissions",
-                "upload",
-                "file_size",
-                "format",
-                "offset",
-                "size",
-                "header",
-                "length",
-                "server",
-                "session",
-                "video",
-                "retry",
-                "request",
-                "unsupported",
-                "processing",
-                "expired",
-                "limit",
-                "binary",
-                "missing",
-                "application",
-                "not authorized",
-                "transient",
-                "retriable",
-                "data",
-                "failed",
-                "connection",
-                "network",
-                "unknown",
-                "parameter",
-                "not allowed",
-                "blocked",
-            )
-            if x in r.text.lower()
-        ]
-        raise RuntimeError(
-            f"Meta HTTP {r.status_code}, {status}, kod {','.join(codes)}, {','.join(hints)}"
-        )
-    for _ in range(25):
+        if status != "IN_PROGRESS":
+            raise RuntimeError(f"Meta yükleme HTTP {r.status_code}, {status}")
+        retriable = reply.get("debug_info", {}).get("retriable") is True
+        print(f"::warning::Meta HTTP {r.status_code}, {status}, retriable={retriable}")
+    for _ in range(12):
         detail = meta_request(
             "GET", f"{API}/{container}", token, params={"fields": "status_code,status"}
         )
@@ -220,7 +170,7 @@ def upload(file, day):
         if status in ("ERROR", "EXPIRED", "PUBLISHED"):
             codes = re.findall(r"\b[0-9]{3,8}\b", detail.get("status", ""))
             raise RuntimeError("Instagram durumu " + status + " kod " + ",".join(codes))
-        time.sleep(20)
+        time.sleep(25)
     else:
         raise RuntimeError("İşleme zaman aşımı")
     return container

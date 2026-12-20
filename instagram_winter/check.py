@@ -57,6 +57,16 @@ def check():
         assert reels.upload(file, reels.INTRO) == "77"
         assert meta.call_args_list[0].kwargs["data"]["thumb_offset"] == 3000
         assert post.call_args.args[0].startswith("https://rupload.facebook.com/")
+        post.return_value.ok = False
+        post.return_value.json.return_value = {"debug_info": {"retriable": False}}
+        meta.side_effect = [
+            {"id": "78"},
+            {"status_code": "IN_PROGRESS"},
+            {"status_code": "IN_PROGRESS"},
+            {"status_code": "FINISHED"},
+        ]
+        with patch.object(reels.time, "sleep"):
+            assert reels.upload(file, reels.INTRO) == "78"
     print("43 days, 258 pages, date guards and mocked 3000ms upload PASS")
 
 
