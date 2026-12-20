@@ -1,0 +1,74 @@
+name: Instagram kitap önizlemesi
+on:
+  workflow_dispatch:
+    inputs:
+      quality:
+        type: choice
+        options: [draft, final]
+        default: draft
+      text:
+        type: choice
+        options: [storybook, subtitles, both, none]
+        default: storybook
+      turn:
+        type: string
+        default: '1.0'
+      paper:
+        type: boolean
+        default: true
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    env:
+      MINOMASAL_OFFLINE_MODE: 'true'
+      MINOMASAL_REUSE_ASSETS: 'true'
+      MINOMASAL_ALLOW_GENERATION: 'false'
+      MINOMASAL_ALLOW_PAID_API: 'false'
+      MINOMASAL_PUBLISH: 'false'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install -r requirements-minomasal.txt -r requirements-book.txt
+          python -m py_compile minomasal*.py
+          python -m unittest minomasal_book_test
+      - uses: actions/cache@v4
+        with:
+          path: minomasal_data/public-31.mp4
+          key: public-story-31-7fe0983c
+      - name: Load published sample only
+        run: |
+          mkdir -p minomasal_data
+          file=minomasal_data/public-31.mp4
+          test -s "$file" || curl -fsSL --retry 2 https://github.com/akaradag88/minomasal-video-hosting/releases/download/minomasal-story-31/minomasal-31.mp4 -o "$file"
+          python minomasal_asset_recovery.py "$file" minomasal_data/demo
+      - name: Render and verify
+        env:
+          TEXT_MODE: ${{ inputs.text }}
+          QUALITY: ${{ inputs.quality }}
+          TURN: ${{ inputs.turn }}
+          PAPER: ${{ inputs.paper }}
+        run: |
+          flags=()
+          if [[ "$QUALITY" == draft ]]; then flags+=(--draft); fi
+          if [[ "$PAPER" == false ]]; then flags+=(--mute-paper); fi
+          python minomasal_instagram_book.py minomasal_data/demo --turn "$TURN" "${flags[@]}"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: instagram-book-31
+          retention-days: 3
+          if-no-files-found: error
+          path: |
+            output/instagram_book.mp4
+            output/preview_contact_sheet.jpg
+            output/render_report.json
+            output/quality_report.md

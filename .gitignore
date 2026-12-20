@@ -17,3 +17,6 @@ __pycache__/
 # Temporary files
 *.tmp
 *.log
+
+# Rendered book previews
+/output/

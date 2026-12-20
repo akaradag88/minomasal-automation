@@ -42,6 +42,10 @@ def graph(method, path, params):
 
 
 def main():
+    if os.getenv("MINOMASAL_INSTAGRAM_RENDER_MODE", "classic") != "classic":
+        raise RuntimeError("Classic recovery cannot publish a storybook")
+    if os.getenv("MINOMASAL_OFFLINE_MODE","").lower()=="true" or os.getenv("MINOMASAL_PUBLISH","true").lower()!="true":
+        return
     ledger = json.loads(LEDGER.read_text(encoding="utf-8"))
     row = ledger["stories"][NUMBER]
     ig = row["instagram"]

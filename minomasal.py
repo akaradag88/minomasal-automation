@@ -1,6 +1,7 @@
 # MinoMasal - GitHub Actions / safe video preview
 # Existing publication history is read-only; no social uploads.
 import os, json, asyncio, shutil
+import minomasal_asset_cache as assets
 from pathlib import Path
 KANAL_ADI = "MinoMasal"
 SES = "Leda"
@@ -113,7 +114,7 @@ KONULAR = ['Paylaşmayı Öğrenen Sincap', 'Yalan Söyleyen Küçük Tilki',
     'Doğayı Kurtaran Küçük Kahramanlar'
 ]
 
-import asyncio, hashlib, json, math, os, re, subprocess, time, wave
+import asyncio, hashlib, inspect, json, math, os, re, subprocess, time, wave
 from pathlib import Path
 from urllib.parse import quote
 import numpy as np
@@ -186,11 +187,13 @@ def _clean_err(r):
 
 
 def gemini_post(path, payload, tries=4, timeout=120):
+    assets.guard()
     key = os.environ.get('GEMINI_API_KEY', '')
     if not key: raise RuntimeError('GEMINI_API_KEY GitHub Secret eksik.')
     last = ''
     for k in range(tries):
         try:
+            assets.calls['tts' if path == 'interactions' else 'qc' if any('inlineData' in part for c in payload.get('contents', []) for part in c['parts']) else 'text'] += 1
             r = requests.post(f'{GEMINI_BASE}/{path}', headers={'x-goog-api-key': key, 'Content-Type': 'application/json'}, json=payload, timeout=timeout)
         except requests.exceptions.RequestException as e:
             last = f'ağ hatası ({type(e).__name__}, {timeout} sn)'
@@ -199,8 +202,7 @@ def gemini_post(path, payload, tries=4, timeout=120):
             break
         if r.status_code == 200: return r.json()
         last = f'HTTP {r.status_code}: {_clean_err(r)}'
-        if r.status_code == 429 and ('per day' in last.lower() or 'daily' in last.lower()):
-            raise RuntimeError(f'Gemini günlük ücretsiz kota doldu ({path.split(":")[0]}; kota Pasifik saatiyle gece yarısı, Türkiye saatiyle 11:00\'de sıfırlanır): {last}')
+        assets.check_limit(r.status_code, last)
         if r.status_code in (429, 500, 502, 503, 504) and k < tries - 1:
             time.sleep(6 * (2 ** k)); continue
         break
@@ -229,6 +231,7 @@ def gemini_text(prompt, models, images=(), as_json=False, timeout=90, rounds=2):
     raise RuntimeError('Gemini metin modeli kullanılamadı -> ' + ' | '.join(errors[-4:]))
 
 
+@assets.cached('story', lambda: [STORY_MODELS, load_bible(), Path('minomasal_ozel_gun_kurallari.txt').read_text()])
 def create_story(topic, key=None, model=None):
     number = KONULAR.index(topic) + 1
     bible = load_bible(); ids = ids_for_topic(topic)
@@ -294,6 +297,7 @@ class CFFlagged(RuntimeError):
 SAFE_PREFIX = 'Wholesome, family-friendly, gentle and cheerful scene for preschool children. '
 
 
+@assets.cached('image', lambda: CF_MODEL)
 def cf_generate(prompt, refs, seed, width, height):
     acc = os.environ.get('CLOUDFLARE_ACCOUNT_ID', ''); tok = os.environ.get('CLOUDFLARE_API_TOKEN', '')
     if not acc or not tok: raise RuntimeError('CLOUDFLARE_ACCOUNT_ID / CLOUDFLARE_API_TOKEN GitHub Secret eksik.')
@@ -302,6 +306,7 @@ def cf_generate(prompt, refs, seed, width, height):
         fields = {'prompt': (None, prompt), 'width': (None, str(width)), 'height': (None, str(height)), 'seed': (None, str(int(seed)))}
         for i, png in enumerate(refs[:4]): fields[f'input_image_{i}'] = (f'ref{i}.png', png, 'image/png')
         try:
+            assets.calls['image'] += 1
             r = requests.post(url, headers={'Authorization': 'Bearer ' + tok}, files=fields, timeout=240)
         except requests.exceptions.RequestException as e:
             print(f'Cloudflare ağ hatası ({type(e).__name__}); deneme {attempt+1}/3')
@@ -311,18 +316,21 @@ def cf_generate(prompt, refs, seed, width, height):
             if r.headers.get('content-type', '').startswith('image/'): raw = r.content
             else:
                 j = r.json()
-                if not j.get('success', True): raise RuntimeError('Cloudflare hata: ' + _clean_err(r))
+                if not j.get('success', True):
+                    assets.check_limit(r.status_code, _clean_err(r))
+                    raise RuntimeError('Cloudflare hata: ' + _clean_err(r))
                 raw = base64.b64decode(j['result']['image'])
             im = Image.open(io.BytesIO(raw)); im.load(); return im.convert('RGB')
         msg = _clean_err(r)
+        assets.check_limit(r.status_code, msg)
         if r.status_code == 400 and 'flagged' in msg.lower(): raise CFFlagged(f'Cloudflare içerik filtresi: {msg}')
         if r.status_code in (401, 403): raise RuntimeError(f'Cloudflare yetki hatası (HTTP {r.status_code}): token izni veya hesap kimliği yanlış olabilir. {msg}')
-        if r.status_code == 429 or 'neuron' in msg.lower() or '4006' in msg:
-            raise RuntimeError(f'Cloudflare günlük ücretsiz kota dolmuş olabilir (HTTP {r.status_code}): {msg}')
-        if r.status_code >= 500 and attempt < 2: time.sleep(5 * (attempt + 1)); continue
+        if (r.status_code == 429 or r.status_code >= 500) and attempt < 2:
+            time.sleep(5 * 2**attempt); continue
         raise RuntimeError(f'Cloudflare görsel hatası (HTTP {r.status_code}): {msg}')
 
 
+@assets.cached('qc', lambda: QC_MODELS)
 def judge(image, expected, anchors, visual=''):
     """Gemini görü modeli kalite kontrolü. Dönüş: (puan, sorunlar) ya da (None, [neden]) — kontrol yapılamadıysa."""
     names = ', '.join(f"{c['name']} ({c['type_tr']})" for c in expected)
@@ -336,6 +344,7 @@ def judge(image, expected, anchors, visual=''):
         text, _ = gemini_text(prompt, QC_MODELS, images=[_png_bytes(image, 768)] + [_png_bytes(a, 384) for a in anchors], as_json=True, timeout=60, rounds=1)
         d = json.loads(re.sub(r'^```(?:json)?\s*|\s*```$', '', text.strip()))
         return float(d.get('score')), [str(x) for x in d.get('problems', [])][:5]
+    except (assets.Quota, FileNotFoundError): raise
     except Exception as e:
         return None, [f'kontrol yapılamadı: {str(e)[:160]}']
 
@@ -343,9 +352,9 @@ def judge(image, expected, anchors, visual=''):
 def character_anchor(cid, c, folder):
     """Karakterin referans görseli: önce kalıcı kart, sonra bu videonun önbelleği, yoksa sabit seed ile üretilir."""
     sheet = CHAR_SHEET_DIR / f'{cid}.png'
-    if sheet.is_file(): return Image.open(sheet).convert('RGB')
-    path = folder / f'{cid}.png'
-    if path.exists(): return Image.open(path).convert('RGB')
+    if assets.valid_image(sheet): return Image.open(sheet).convert('RGB')
+    path = folder / f'{cid}-{assets.key([c, STYLE_LOCK, CF_MODEL, QC_MODELS])[:16]}.png'
+    if assets.valid_image(path): return Image.open(path).convert('RGB')
     prompt = (f"Character reference picture of {c['name']}. {c['appearance_en']} Single character only, full body, centered, "
               f"friendly neutral pose, plain soft pastel background. {STYLE_LOCK}")
     base = zlib.crc32(cid.encode()) % 900000
@@ -378,18 +387,22 @@ def scene_prompt(scene, chars, extra_ref=False):
 
 def make_images(story, folder, key=None, model=None, local=''):
     folder.mkdir(exist_ok=True); out = []; report = []
+    qc = folder.parent / 'gorsel_kontrol.json'
+    if qc.exists():
+        try: report = [r for r in json.loads(qc.read_text()) if assets.valid_image(folder / f"{r['scene']:02}.jpg")]
+        except (ValueError, KeyError, TypeError): report = []
     supplied = sorted(p for p in Path(local).glob('*') if p.suffix.lower() in ['.png', '.jpg', '.jpeg', '.webp']) if local else []
     if local and len(supplied) != len(story['scenes']): raise ValueError('Yüklenen görsel sayısı sahne sayısına eşit olmalı; 01.jpg, 02.jpg… adlandırın.')
     bible = load_bible()['characters']; ids = story.get('char_ids') or []
     cache = folder.parent / 'karakterler'; anchors = {}
-    if ids and not supplied:
+    if ids and not supplied and any(not assets.valid_image(folder / f'{i+1:02}.jpg') for i in range(len(story['scenes']))):
         for cid in ids:
             anchors[cid] = character_anchor(cid, bible[cid], cache)
             print(f'Karakter kartı hazır: {bible[cid]["name"]}')
     first_ok = None
     for i, s in enumerate(story['scenes']):
         path = folder / f'{i+1:02}.jpg'
-        if not path.exists():
+        if not assets.valid_image(path):
             if supplied: im = Image.open(supplied[i])
             else:
                 present = [x for x in (s.get('present') or ids) if x in anchors] or list(anchors)
@@ -421,6 +434,8 @@ def make_images(story, folder, key=None, model=None, local=''):
                 im = best[1]; report.append({'scene': i + 1, 'score': best[0], 'problems': best[2]})
                 if i == 0: first_ok = im
             ImageOps.fit(im.convert('RGB'), (1080, 1920), method=Image.Resampling.LANCZOS).save(path, quality=95)
+        if i == 0: first_ok = Image.open(path).convert('RGB')
+        if report: save_json(folder.parent / 'gorsel_kontrol.json', report)
         with Image.open(path) as im2: im2.verify()
         out.append(path); print(f'Görsel {i+1}/{len(story["scenes"])} hazır')
     if report: save_json(folder.parent / 'gorsel_kontrol.json', report)
@@ -429,6 +444,7 @@ def make_images(story, folder, key=None, model=None, local=''):
 
 # -------------------------------- ses --------------------------------------
 
+@assets.cached('tts', lambda: [TTS_MODEL, TTS_STYLE, SES])
 def tts_scene(text):
     """Tek sahne için Gemini TTS (Interactions API). WAV baytları döner."""
     payload = {'model': TTS_MODEL,
@@ -480,10 +496,21 @@ async def voices(story, folder):
     """Tüm masal TEK Gemini TTS isteğiyle seslendirilir (ücretsiz katman günde 10 istek), sonra sahnelere bölünür."""
     folder.mkdir(parents=True, exist_ok=True)
     n = len(story['scenes']); audios = [folder / f'ses_{i+1:02}.mp3' for i in range(n)]
-    if not all(a.exists() for a in audios):
+    def usable(p):
+        if not p.is_file(): return False
+        try:
+            return duration(p)>0 and not run(['ffmpeg','-v','error','-xerror','-i',p,'-f','null','-'])
+        except (ValueError, RuntimeError):
+            return False
+    try:
+        cuts = json.loads((folder / 'ses_kesim.json').read_text())['cuts']
+        valid_cuts = len(cuts)==n-1 and all(a < b for a,b in zip([0]+cuts,cuts+[duration(folder/'ses_tam.wav')]))
+    except (OSError, ValueError, KeyError, TypeError, RuntimeError):
+        valid_cuts = False
+    if not valid_cuts or not usable(folder / 'ses_tam.wav') or not all(usable(a) for a in audios):
         texts = [s['narration'].strip() for s in story['scenes']]
         full = folder / 'ses_tam.wav'
-        if not full.exists(): full.write_bytes(await asyncio.to_thread(tts_scene, '\n\n'.join(texts)))
+        if not usable(full): assets.atomic(full, await asyncio.to_thread(tts_scene, '\n\n'.join(texts)))
         total = duration(full); sil = _silences(full); cuts = plan_cuts(texts, total, sil)
         bounds = [0.0] + cuts + [total]
         save_json(folder / 'ses_kesim.json', {'total': round(total, 2), 'cuts': [round(c, 2) for c in cuts], 'silences': [[round(x, 2), round(y, 2)] for x, y, _ in sil]})
@@ -653,7 +680,13 @@ def render(story,images,audios,folder):
 
 async def produce(topic, supplied_story=None):
     
-    story = validate(supplied_story) if supplied_story else create_story(topic, API_KEY, HIKAYE_MODELI)
+    started = time.monotonic()
+    assets.calls = assets.counters()
+    try:
+        story = validate(supplied_story) if supplied_story else create_story(topic)
+    except Exception as exc:
+        assets.save(ROOT/'story_status.json',dict(status='quota_exceeded' if isinstance(exc,assets.Quota) else 'failed',calls=assets.calls,cost=None,elapsed=time.monotonic()-started))
+        raise
 
     from minomasal_masalsi_kopru import prepare_story_for_render
     story = prepare_story_for_render(
@@ -662,22 +695,41 @@ async def produce(topic, supplied_story=None):
     )
     story.setdefault('char_ids', ids_for_topic(topic))
 
-    identity={'story':story,'voice':SES,'rate':SES_HIZI,'image_model':GORSEL_MODELI,'seed':SEED,'local':GORSel_KLASORU,'music_files':{k:hashlib.sha256((MUZIK_KLASORU / v).read_bytes()).hexdigest()[:12] if (MUZIK_KLASORU / v).is_file() else 'missing' for k,v in MUZIK_DOSYALARI.items()},'music_level':MUZIK_SEVIYESI,'sfx':SFX_KLASORU,'fps':FPS,'channel':KANAL_ADI,'engine':5}
+    identity={'story':story,'voice':SES,'rate':SES_HIZI,'image_model':GORSEL_MODELI,'seed':SEED,'local':GORSel_KLASORU,'music_files':{k:hashlib.sha256((MUZIK_KLASORU / v).read_bytes()).hexdigest()[:12] if (MUZIK_KLASORU / v).is_file() else 'missing' for k,v in MUZIK_DOSYALARI.items()},'music_level':MUZIK_SEVIYESI,'sfx':SFX_KLASORU,'fps':FPS,'channel':KANAL_ADI,'engine':6, 'settings':[CF_MODEL, TTS_MODEL, TTS_STYLE, STYLE_LOCK, QC_MODELS, IMG_W, IMG_H, QC_MIN_ACCEPT, QC_MIN_FLOOR, SCENE_ATTEMPTS, load_bible(), assets.key(inspect.getsource(scene_prompt)), {p.name:assets.key(p.read_bytes()) for d in [CHAR_SHEET_DIR, Path(GORSel_KLASORU) if GORSel_KLASORU else CHAR_SHEET_DIR] for p in d.glob('*') if p.is_file()}]}
     fingerprint=hashlib.sha256(json.dumps(identity,ensure_ascii=False,sort_keys=True).encode()).hexdigest()[:12]
     folder=(ROOT/fingerprint).resolve(); folder.mkdir(parents=True,exist_ok=True)
     save_json(folder/'hikaye.json',story)
     complete=folder/'tamam.json'; final=folder/'masal_short.mp4'
-    if complete.exists() and final.exists() and duration(final)>1:
-        print('Önceden tamamlandı:',final); return final
-    audios=await voices(story,folder)
-    images=make_images(story,folder/'gorseller',API_KEY,GORSEL_MODELI,GORSel_KLASORU)
-    final=render(story,images,audios,folder)
-    save_json(complete,{'title':story['title'],'duration':duration(final),'video':str(final)})
+    n = len(story['scenes'])
+    initial = {i for i in range(1,n+1) if assets.valid_image(folder/'gorseller'/f'{i:02}.jpg')}
+    def record(status, elapsed=0):
+        assets.state(folder, n, status, initial, started, elapsed)
+    if complete.exists() and final.exists() and len(initial)==n:
+        try:
+            if duration(final)>1 and json.loads(complete.read_text()).get('digest') == hashlib.sha256(final.read_bytes()).hexdigest():
+                record('rendered')
+                return final
+        except (ValueError, RuntimeError):
+            pass
+    record('generating')
+    try:
+        audios=await voices(story,folder)
+        images=make_images(story,folder/'gorseller',API_KEY,GORSEL_MODELI,GORSel_KLASORU)
+        record('ready_to_render')
+        before = time.monotonic()
+        final=render(story,images,audios,folder)
+        record('rendered', time.monotonic()-before)
+    except Exception as exc:
+        record('quota_exceeded' if isinstance(exc, assets.Quota) else 'failed')
+        raise
+    save_json(complete,{'digest':hashlib.sha256(final.read_bytes()).hexdigest(),'title':story['title'],'duration':duration(final),'video':str(final)})
     print('Video hazır:',final); return final
 
 
 def upload_youtube(video, title, topic):
     """Upload to YouTube with configured visibility; return video ID."""
+    if os.getenv('MINOMASAL_OFFLINE_MODE','').lower()=='true' or os.getenv('MINOMASAL_PUBLISH','true').lower()!='true':
+        raise RuntimeError('Yayın kapalı')
     from google.oauth2.credentials import Credentials
     from google.auth.transport.requests import Request
     from googleapiclient.discovery import build

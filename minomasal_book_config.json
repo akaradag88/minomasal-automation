@@ -1,0 +1,14 @@
+{
+ "enabled":false,"render_mode":"storybook","width":1080,"height":1920,"fps":24,
+ "target_duration_min":60,"target_duration_max":80,"default_scene_count":10,
+ "cover_enabled":true,"cover_duration":2.5,"book_close_enabled":true,"ending_duration":2,
+ "page_turn_enabled":true,"page_turn_duration":1,"page_turn_direction":"right_to_left",
+ "page_curl_strength":0.75,"page_shadow_enabled":true,"paper_texture_enabled":true,
+ "paper_color":"#fff7e6","text_color":"#50392b","gold":"#d8ae64","cloth":"#164e51",
+ "background":"#e8d6b7","zoom_enabled":true,"zoom_amount":0.035,"motion":"auto",
+ "dissolve_duration":0.5,"text_mode":"storybook","subtitle_enabled":false,
+ "safe_top":175,"safe_bottom":320,"safe_right":150,
+ "page_sound_enabled":true,"page_sound_volume":0.06,"music_enabled":true,"music_volume":0.12,
+ "reuse_assets":true,"offline_mode":true,"allow_generation":false,"allow_paid_api":false,"publish_enabled":false,
+ "style_prompt":"Premium illustrated children's storybook, watercolor, warm pastel palette, gentle light, consistent characters, vertical, no text, no watermark"
+}
