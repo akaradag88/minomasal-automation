@@ -1,2 +1,3 @@
 2026-12-20 Kıskanç Küçük Kedi — Instagram kitap sürümü, kapak 3000 ms
 Uyumluluk kontrolü: Görüntüyü koru, AAC 120 kbit/sn.
+Yükleme kontrolü: dosya boyutu ve Instagram işlem durumu.

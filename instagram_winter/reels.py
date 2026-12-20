@@ -127,24 +127,89 @@ def upload(file, day):
         or not parsed.path.endswith("/" + container)
     ):
         raise RuntimeError("Beklenmeyen Meta yükleme adresi")
-    with file.open("rb") as stream:
-        try:
-            r = requests.post(
-                uri,
-                data=stream,
-                headers={
-                    "Authorization": "OAuth " + token,
-                    "offset": "0",
-                    "file_size": str(file.stat().st_size),
-                    "Content-Type": "application/octet-stream",
-                },
-                timeout=240,
-                allow_redirects=False,
+    # One bounded byte buffer avoids file streaming backpressure during rupload.
+    data = file.read_bytes()
+    try:
+        r = requests.post(
+            uri,
+            data=data,
+            headers={
+                "Authorization": "OAuth " + token,
+                "offset": "0",
+                "file_size": str(len(data)),
+                "Content-Length": str(len(data)),
+                "Content-Type": "application/octet-stream",
+            },
+            timeout=240,
+            allow_redirects=False,
+        )
+    except requests.RequestException:
+        raise RuntimeError("Meta aktarım bağlantısı başarısız") from None
+    try:
+        reply = r.json()
+    except ValueError:
+        reply = {}
+    if not r.ok or not reply.get("success"):
+        # A rejected/late response may still leave an accepted media container.
+        status = meta_request(
+            "GET", f"{API}/{container}", token, params={"fields": "status_code"}
+        )["status_code"]
+        if status == "FINISHED":
+            return container
+        error = reply.get("error", reply)
+        if not isinstance(error, dict):
+            error = {}
+        codes = [
+            str(error[k])
+            for k in ("code", "error_subcode", "error_code")
+            if str(error.get(k, "")).isdigit()
+        ]
+        # Report known diagnostic vocabulary only. Never print raw errors/credentials.
+        hints = [
+            x
+            for x in (
+                "timeout",
+                "timed out",
+                "invalid",
+                "token",
+                "oauth",
+                "permissions",
+                "upload",
+                "file_size",
+                "format",
+                "offset",
+                "size",
+                "header",
+                "length",
+                "server",
+                "session",
+                "video",
+                "retry",
+                "request",
+                "unsupported",
+                "processing",
+                "expired",
+                "limit",
+                "binary",
+                "missing",
+                "application",
+                "not authorized",
+                "transient",
+                "retriable",
+                "data",
+                "failed",
+                "connection",
+                "network",
+                "unknown",
+                "parameter",
+                "not allowed",
+                "blocked",
             )
-            if not r.ok or not r.json().get("success"):
-                raise RuntimeError(f"Meta yükleme hatası HTTP {r.status_code}")
-        except (requests.RequestException, ValueError):
-            raise RuntimeError("Meta dosya aktarımı tamamlanamadı") from None
+            if x in r.text.lower()
+        ]
+        raise RuntimeError(
+            f"Meta HTTP {r.status_code}, {status}, kod {','.join(codes)}, {','.join(hints)}"
+        )
     for _ in range(25):
         detail = meta_request(
             "GET", f"{API}/{container}", token, params={"fields": "status_code,status"}
