@@ -16,8 +16,8 @@ CAPTIONS = [
     "Minik gülümsedi. “Birlikte oynayalım mı?”",
     "Kitty artık itişmedi. Oyunda herkesin bir sırası vardı.",
     "Top yuvarlanınca Kitty koşup onu geri getirdi.",
-    "Kitty konuşacakken bir an durdu. Kalbi sakinleşmişti.",
-    "Artık duygularını incitmeden anlatabilecekti.",
+    "Kitty durdu, sonra arkadaşlarını dinledi.",
+    "Sen birini kıskandığında ona nasıl söylerdin?",
 ]
 
 
@@ -55,7 +55,7 @@ def recover(source, folder):
                 "-frames:v",
                 "1",
                 "-vf",
-                "crop=1080:1410:0:0",
+                "crop=1080:1110:0:0" if i == 9 else "crop=1080:1410:0:0",
                 "-q:v",
                 "1",
                 seek=[
@@ -72,7 +72,20 @@ def recover(source, folder):
                 ][i - 1],
             )
     wav = folder / "ses_tam.wav"
-    extract(wav, "-vn", "-ar", "48000", "-ac", "2")
+    import wave
+
+    def valid_audio():
+        try:
+            with wave.open(str(wav)) as f:
+                return (
+                    abs(f.getnframes() / f.getframerate() - 68.698) < 0.03
+                    and len(f.readframes(f.getnframes())) == f.getnframes() * 4
+                )
+        except (OSError, EOFError, wave.Error):
+            return False
+
+    if not valid_audio():
+        extract(wav, "-vn", "-af", "aresample=48000:async=1000:first_pts=0", "-ac", "2")
     save(folder / "ses_kesim.json", dict(cuts=CUTS, source="Video kararmaları"))
     save(
         folder / "hikaye.json",
