@@ -1,9 +1,8 @@
 """Daily Turkish storybooks. Run from the pinned storybook renderer directory."""
 
-from datetime import date, datetime, timedelta
-from zoneinfo import ZoneInfo
+from datetime import date, timedelta
 from pathlib import Path
-import json, sys, wave, subprocess
+import sys
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from minomasal_asset_cache import save
@@ -182,48 +181,73 @@ def draw(role, day, i, path):
 
 
 def prepare(day, folder):
-    import sherpa_onnx as so
+    import leda
 
-    role, title, pages = calendar()[day]
-    model = Path("vits-piper-tr_TR-fettah-medium")
-    vits = so.OfflineTtsVitsModelConfig(
-        model=str(model / "tr_TR-fettah-medium.onnx"),
-        tokens=str(model / "tokens.txt"),
-        data_dir=str(model / "espeak-ng-data"),
-    )
-    tts = so.OfflineTts(
-        so.OfflineTtsConfig(model=so.OfflineTtsModelConfig(vits=vits, num_threads=2))
-    )
+    _, title, pages = calendar()[day]
+    wav = folder / "ses_tam.wav"
+    leda.verify(wav, [title + ".", *pages])
+    timing = leda.timing(wav, [title + ". " + pages[0], *pages[1:]])
     images = folder / "gorseller"
     images.mkdir(parents=True, exist_ok=True)
-    times = []
-    with wave.open(str(folder / "ses_tam.wav"), "wb") as f:
-        f.setparams((1, 2, 22050, 0, "NONE", ""))
-        for i, t in enumerate(pages):
-            draw(role, day, i, images / f"{i+1:02}.jpg")
-            spoken = (title + ". " if i == 0 else "") + t
-            voice = tts.generate(spoken, speed=0.88)
-            audio = np.asarray(voice.samples)
-            if (
-                voice.sample_rate != 22050
-                or len(audio) < 8000
-                or not np.isfinite(audio).all()
-                or abs(audio).max() < 0.01
-            ):
-                raise ValueError("Ses üretilemedi")
-            f.writeframes(bytes(22050))
-            f.writeframes((audio / abs(audio).max() * 24500).astype("<i2").tobytes())
-            f.writeframes(bytes(88200 if i == 5 else 44100))
-            times.append(f.tell() / 22050)
-    save(folder / "ses_kesim.json", dict(cuts=times[:-1], source="Yerel Türkçe ses"))
-    save(
-        folder / "hikaye.json",
-        dict(title=title, scenes=[dict(narration=t) for t in pages]),
-    )
+    for i in range(len(pages)):
+        draw(calendar()[day][0], day, i, images / f"{i+1:02}.jpg")
+    story = dict(title=title, scenes=[dict(narration=t) for t in pages])
+    save(folder / "ses_kesim.json", timing)
+    save(folder / "hikaye.json", story)
+    print(f"::notice::Leda {day} • {timing['total']:.2f} saniye • {len(pages)} sayfa")
+    return story, timing
+
+
+def classic_video(folder, story, timing):
+    import minomasal as engine
+    from PIL import ImageOps, ImageFilter
+
+    images = []
+    audios = []
+    output = (folder / "youtube").resolve()
+    output.mkdir(exist_ok=True)
+    boundaries = [0, *timing["cuts"], timing["total"]]
+    for i, (start, end) in enumerate(zip(boundaries, boundaries[1:]), 1):
+        # Leave room for the classic renderer's six percent camera zoom.
+        with Image.open(folder / "gorseller" / f"{i:02}.jpg") as src:
+            canvas = ImageOps.fit(src, (1080, 1920)).filter(
+                ImageFilter.GaussianBlur(30)
+            )
+            art = ImageOps.contain(src, (995, 1520))
+            canvas.paste(art, ((1080 - art.width) // 2, 220))
+            image = output / f"{i:02}.jpg"
+            canvas.save(image, quality=96)
+        audio = output / f"{i:02}.wav"
+        engine.run(
+            [
+                "ffmpeg",
+                "-v",
+                "error",
+                "-y",
+                "-i",
+                folder / "ses_tam.wav",
+                "-ss",
+                start,
+                "-to",
+                end,
+                audio,
+            ]
+        )
+        images.append(image)
+        audios.append((audio, end - start, []))
+    video = engine.render(story, images, audios, output)
+    if abs(engine.duration(video) - timing["total"]) > 0.65:
+        raise RuntimeError("YouTube süre farkı")
+    return video
 
 
 if __name__ == "__main__":
     day = date.fromisoformat(sys.argv[1])
     folder = Path("winter") / day.isoformat()
-    prepare(day, folder)
-    render(folder, folder / "output", config())
+    story, timing = prepare(day, folder)
+    if sys.argv[2] == "youtube":
+        classic_video(folder, story, timing)
+    elif sys.argv[2] == "instagram":
+        render(folder, folder / "output", config())
+    else:
+        raise ValueError("Platform eksik")
