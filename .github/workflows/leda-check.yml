@@ -22,7 +22,7 @@ jobs:
         run: |
           python - <<'PY'
           import os,requests,re
-          key=os.getenv('GEMINI_API_KEY')
+          key=os.getenv('GEMINI_API_KEY', '').strip()
           if not key:
               print('::error::GEMINI_API_KEY eksik')
               raise SystemExit(1)
