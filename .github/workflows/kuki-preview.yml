@@ -1,0 +1,52 @@
+name: Kuki • encrypted narration preview
+on:
+  push:
+    branches: [preview/kuki-leda-20261221]
+    paths: [.github/workflows/kuki-preview.yml]
+permissions:
+  contents: read
+jobs:
+  preview:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/cache/restore@v4
+        with:
+          key: winter-leda-2026-12-21-11c0b26ea4a0742e436615a3ebede84e78f01c2ec24601a18d8fa4d3c6c84073
+          fail-on-cache-miss: true
+          path: |
+            engine/winter/2026-12-21/ses_tam.wav
+            engine/winter/2026-12-21/leda.json
+      - name: Protect the two audio files for the owner
+        run: |
+          cat > public.pem <<'CERT'
+          -----BEGIN CERTIFICATE-----
+          MIIEGzCCAoOgAwIBAgIUBpHkdW9SkiV+M6lccv0yr887BAgwDQYJKoZIhvcNAQEL
+          BQAwHTEbMBkGA1UEAwwSS3VraSBhdWRpbyBwcmV2aWV3MB4XDTI2MTIyMTE3NDIz
+          M1oXDTI2MTIyMzE3NDIzM1owHTEbMBkGA1UEAwwSS3VraSBhdWRpbyBwcmV2aWV3
+          MIIBojANBgkqhkiG9w0BAQEFAAOCAY8AMIIBigKCAYEAqEndD/vYKRycj7HpLKm2
+          inHtuSYcQjTWSTbxveP33RA2C6bM8eO3zGAOk9S5G6vnSEkB5dtmY1uwt8JYwSR9
+          1kqw1BIGdKSM/fCBWtrVrYBe3ukPLmnpVywt5V0iwYaieLJicvjYhDpEPfIPAMWh
+          zxQcjH5Pn4+kXKtVpNibeJWQ/LLhShxL8D7tZ3oLjPKhwUNSGOLe0ogA57I4/pOb
+          4SdHV9lInpL/W26XxmlkdbQ6ThPCZxnI3kYHDwyqNqevQtQ+ZkQSk1KKtgdiFI7T
+          gxHwkYpyMV2I9pjohew7p+iLok4GD1JAVNg44RUyckUELPXEMuhLL7FVMkeWmU2O
+          JfXfC2OtxqGnvts327v8CiIekZ+0wZ7J3ssTI+HI81M1FeeU+RMkG+5DTtNHqi6b
+          d6/lBt92CipxtnOzN2u0TeJGrFO8WwhvXTzAc9cpuj+Yc5QDLd3KJ6S4xdjPsBSf
+          vMn5By9JSaWjfq9AtSJHno/pPVch6K7W+rDoTjqvpsHHAgMBAAGjUzBRMB0GA1Ud
+          DgQWBBRol3yVowvGBdLe+cU+XZ4v5WLrrDAfBgNVHSMEGDAWgBRol3yVowvGBdLe
+          +cU+XZ4v5WLrrDAPBgNVHRMBAf8EBTADAQH/MA0GCSqGSIb3DQEBCwUAA4IBgQB/
+          X+vbVNsCCzc3Yk97KC9KqHEYXdLyT6xg8kovGfvVPQIwsAf0uNkjAzeb6bh3+AMr
+          hFrZk4iRzk988D/icgfUJs1kIk3Xnt3EMtGMiVIEk3v9RdV8J8JfmMuQuFwrWEuI
+          qp54d5RIHC6XgyP0iOrzj6v+D8va7QDNTDYw+t/SCmDFknoulaGw7fYLyqBbjXZV
+          +JIzy88n6RfT6ViWCo9gjhAuGAmuD5jzaGiZfNB0BxrN4AD/4M5jTKVefY/YsrlI
+          Z7g9w0rlKMzHi80FQaPd6ub4aZ6LoBestxyTUxLh6ZTo6+dLEvd3KyPCCdJoMT87
+          sMAGnk3XFcc4UuQifS0n3FiYIniJnVRLVIspOApUGQlo0sHS1VnQSVGlKuPMqCn9
+          InO23Fy3enJx164mJPVe4pvWU5eyEm+VJ8x7ewb8P9JVMJ6gPK/Yi1+TraRDlvhd
+          qe6AhwQuMqAuAYostvjvIhv8DbD551gBpLr3Kfi5G0yo7QIaQwT/Hb6lQv+NYTg=
+          -----END CERTIFICATE-----
+          CERT
+          tar -C engine/winter/2026-12-21 -czf - ses_tam.wav leda.json | openssl cms -encrypt -binary -aes256 -outform DER -out voice.cms public.pem
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kuki-private
+          path: voice.cms
+          retention-days: 1
