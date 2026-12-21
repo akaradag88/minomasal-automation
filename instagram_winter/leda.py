@@ -2,6 +2,7 @@
 
 import base64
 import json
+import hashlib
 import os
 import wave
 from pathlib import Path
@@ -77,6 +78,27 @@ def synthesize(texts, dest):
         f.setparams((1, 2, 24000, 0, "NONE", ""))
         f.writeframes(bytes(24000) + raw + bytes(96000))
     tmp.replace(dest)
+    dest.with_name("leda.json").write_text(
+        json.dumps(
+            dict(
+                voice=VOICE,
+                model=model,
+                texts=texts,
+                digest=hashlib.sha256(dest.read_bytes()).hexdigest(),
+            )
+        )
+    )
+
+
+def verify(dest, texts):
+    record = json.loads(dest.with_name("leda.json").read_text())
+    if (
+        record.get("texts") != texts
+        or record.get("voice") != VOICE
+        or record.get("model") not in MODELS
+        or record.get("digest") != hashlib.sha256(dest.read_bytes()).hexdigest()
+    ):
+        raise RuntimeError("Leda kaydı eşleşmiyor")
 
 
 def timing(path, texts):
