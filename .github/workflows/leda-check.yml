@@ -20,16 +20,20 @@ jobs:
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          PYTHONPATH=instagram_winter python - <<'PY'
-          import os,leda
+          python - <<'PY'
+          import os,requests,re
           key=os.getenv('GEMINI_API_KEY')
           if not key:
               print('::error::GEMINI_API_KEY eksik')
               raise SystemExit(1)
+          print('::notice::Gemini anahtarı kayıtlı')
           try:
-              model=leda.available({'x-goog-api-key':key})
-              print('::notice::Model erişimi doğrulandı '+model)
-          except RuntimeError as e:
-              print('::error::'+str(e))
+              response=requests.get('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',headers={'x-goog-api-key':key},timeout=30,allow_redirects=False)
+              print('::notice::Gemini HTTP '+str(response.status_code))
+              entries=response.json().get('models',[])
+              print('::notice::TTS '+','.join(m['name'] for m in entries if re.fullmatch(r'models/gemini-[a-z0-9.-]*tts[a-z0-9.-]*',m['name'])))
+              response.raise_for_status()
+          except Exception as e:
+              print('::error::'+type(e).__name__)
               raise SystemExit(1)
           PY
