@@ -1,0 +1,58 @@
+name: MinoMasal YouTube • Kıskanç Küçük Kedi (kitap)
+on:
+  push:
+    branches: [main]
+    paths: [.github/workflows/winter-youtube-book.yml]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: winter-youtube-kedi
+  cancel-in-progress: false
+jobs:
+  book:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check reservation
+        id: plan
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          refs=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/minomasal-yt-winter-2026-12-20" --jq length)
+          if [[ "$refs" == 0 ]]; then echo 'ready=yes' >> "$GITHUB_OUTPUT"; fi
+      - uses: actions/setup-python@v5
+        if: steps.plan.outputs.ready == 'yes'
+        with:
+          python-version: '3.12'
+      - uses: actions/checkout@v4
+        if: steps.plan.outputs.ready == 'yes'
+        with:
+          ref: 848207470144841338d85fc200b3fde9d20ab875
+          path: engine
+          persist-credentials: false
+      - name: Recover the approved book with original narration
+        if: steps.plan.outputs.ready == 'yes'
+        working-directory: engine
+        env:
+          MINOMASAL_OFFLINE_MODE: 'true'
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y ffmpeg fonts-dejavu-core
+          python -m pip install -r requirements-minomasal.txt -r requirements-book.txt google-api-python-client google-auth google-auth-httplib2
+          curl -fsSL --retry 2 https://github.com/akaradag88/minomasal-video-hosting/releases/download/minomasal-story-31/minomasal-31.mp4 -o source.mp4
+          python minomasal_asset_recovery.py source.mp4 sample
+          python minomasal_instagram_book.py sample --output ../output
+      - name: Publish the book edition once
+        if: steps.plan.outputs.ready == 'yes'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PUBLISH: 'true'
+        run: python instagram_winter/youtube.py 2026-12-20 output/instagram_book.mp4
