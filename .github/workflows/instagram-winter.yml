@@ -4,7 +4,7 @@ on:
     branches: [main]
     paths: [instagram_winter/leda-preview.txt]
   schedule:
-    - cron: '0 16,18 * 12,1,2 *'
+    - cron: '37 15,17 * 12,1,2 *'
   workflow_dispatch:
     inputs:
       preview:
@@ -20,7 +20,7 @@ jobs:
   winter:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 35
+    timeout-minutes: 90
     steps:
       - uses: actions/checkout@v4
         with:
@@ -35,10 +35,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           python -m pip install requests
-          day=$(TZ=Europe/Istanbul date +%F)
-          if [[ "$day" < 2026-12-21 || "$day" > 2027-02-01 ]]; then exit 0; fi
-          if [[ "$PREVIEW" != true ]]; then
-            test "$(python instagram_winter/reels.py day)" = "$day" || exit 0
+          if [[ "$PREVIEW" == true ]]; then
+            day=$(TZ=Europe/Istanbul date +%F)
+            if [[ "$day" < 2026-12-21 || "$day" > 2027-02-01 ]]; then exit 0; fi
+          else
+            day=$(python instagram_winter/guard.py day)
+            test -n "$day" || exit 0
             echo 'live=yes' >> "$GITHUB_OUTPUT"
           fi
           ig=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/minomasal-winter-$day" --jq length)
@@ -88,18 +90,10 @@ jobs:
         if: steps.plan.outputs.ready == 'yes'
         run: test -s "engine/winter/$DAY/leda.json"
       - name: Render classic YouTube video
+        id: classic
         if: steps.plan.outputs.yt == 'yes'
         working-directory: engine
         run: PYTHONPATH=. python ../instagram_winter/calendar_book.py "$DAY" youtube
-      - name: Publish YouTube once
-        if: steps.plan.outputs.yt == 'yes' && steps.plan.outputs.live == 'yes'
-        env:
-          GH_TOKEN: ${{ github.token }}
-          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
-          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
-          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
-          YOUTUBE_PUBLISH: 'true'
-        run: python instagram_winter/youtube.py "$DAY" "engine/winter/$DAY/youtube/masal_short.mp4"
       - name: Render Instagram book
         id: book
         if: "!cancelled() && steps.audio.outcome == 'success' && steps.plan.outputs.ig == 'yes'"
@@ -107,9 +101,28 @@ jobs:
         run: |
           PYTHONPATH=. python ../instagram_winter/calendar_book.py "$DAY" instagram
           mv "winter/$DAY/output" ../output
+      - name: Wait for 19.00 Istanbul
+        id: gate
+        if: "!cancelled() && steps.audio.outcome == 'success' && steps.plan.outputs.live == 'yes'"
+        run: python instagram_winter/guard.py gate
+      - name: Publish YouTube once
+        id: youtube
+        if: "!cancelled() && steps.classic.outcome == 'success' && steps.gate.outcome == 'success'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          YOUTUBE_CLIENT_ID: ${{ secrets.YOUTUBE_CLIENT_ID }}
+          YOUTUBE_CLIENT_SECRET: ${{ secrets.YOUTUBE_CLIENT_SECRET }}
+          YOUTUBE_REFRESH_TOKEN: ${{ secrets.YOUTUBE_REFRESH_TOKEN }}
+          YOUTUBE_PUBLISH: 'true'
+        run: python instagram_winter/youtube.py "$DAY" "engine/winter/$DAY/youtube/masal_short.mp4"
+      - name: Record confirmed YouTube publication
+        if: "!cancelled() && steps.youtube.outcome == 'success'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/minomasal-sent-youtube-$DAY" -f sha="$GITHUB_SHA" --silent
       - name: Upload directly to Instagram
         id: ig
-        if: "!cancelled() && steps.book.outcome == 'success' && steps.plan.outputs.live == 'yes'"
+        if: "!cancelled() && steps.book.outcome == 'success' && steps.gate.outcome == 'success'"
         env:
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
           INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
@@ -121,9 +134,16 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/minomasal-winter-$DAY" -f sha="$GITHUB_SHA" --silent
       - name: Publish Instagram once
+        id: instagram
         if: "!cancelled() && steps.reserve.outcome == 'success'"
         env:
           CONTAINER: ${{ steps.ig.outputs.container }}
           INSTAGRAM_ACCESS_TOKEN: ${{ secrets.INSTAGRAM_ACCESS_TOKEN }}
           INSTAGRAM_USER_ID: ${{ secrets.INSTAGRAM_USER_ID }}
         run: python instagram_winter/reels.py publish
+
+      - name: Record confirmed Instagram publication
+        if: "!cancelled() && steps.instagram.outcome == 'success'"
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh api --method POST "repos/$GITHUB_REPOSITORY/git/refs" -f ref="refs/tags/minomasal-sent-instagram-$DAY" -f sha="$GITHUB_SHA" --silent

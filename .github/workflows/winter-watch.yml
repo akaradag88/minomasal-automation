@@ -1,0 +1,24 @@
+name: MinoMasal • Yayın denetimi
+on:
+  schedule:
+    - cron: '13 16,18,20,22 * 12,1,2 *'
+  workflow_dispatch:
+permissions:
+  actions: write
+  contents: read
+concurrency:
+  group: winter-watch
+  cancel-in-progress: false
+jobs:
+  watch:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check trigger and platform receipts
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 instagram_winter/guard.py watch
