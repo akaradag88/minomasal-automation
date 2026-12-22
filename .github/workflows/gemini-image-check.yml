@@ -31,15 +31,12 @@ jobs:
               import scenes,io
               from PIL import Image
               r,t,*pages=open('instagram_winter/masallar.txt').read().splitlines()[2].split('|')
-              for model in ["gemini-3.1-flash-lite-image","gemini-2.5-flash-image"]:
-                  try:
-                      im=Image.open(io.BytesIO(scenes.generate(key,scenes.prompt((r,t,pages),0),model=model)))
-                      im.load()
-                      print("::notice::OK "+model+str(im.size))
-                      break
-                  except RuntimeError as e:
-                      print("::notice::"+model+" "+str(e))
-              else: raise RuntimeError("No usable Flash image quota")
+              for model in ["gemini-nano-banana-2.1","gemini-nano-banana-3"]:
+                  res=requests.post('https://generativelanguage.googleapis.com/v1beta/interactions',headers={'x-goog-api-key':key,'Api-Revision':'2026-05-20'},json={'model':model,'input':scenes.prompt((r,t,pages),0),'store':False,'response_format':{'type':'image','mime_type':'image/jpeg','aspect_ratio':'3:4','image_size':'1K'}},timeout=120,allow_redirects=False)
+                  zero='limit: 0' in res.text.lower()
+                  print('::notice::'+model+' HTTP '+str(res.status_code)+' zero='+str(zero))
+                  if res.ok: break
+              else: raise RuntimeError("No usable Banana model")
           except RuntimeError as e:
               print('::error::'+str(e))
               raise SystemExit(1)
