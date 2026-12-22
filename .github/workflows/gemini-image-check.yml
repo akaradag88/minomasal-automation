@@ -31,9 +31,15 @@ jobs:
               import scenes,io
               from PIL import Image
               r,t,*pages=open('instagram_winter/masallar.txt').read().splitlines()[2].split('|')
-              im=Image.open(io.BytesIO(scenes.generate(key,scenes.prompt((r,t,pages),0))))
-              im.load()
-              print('::notice::OK '+str(im.size))
+              for model in ["gemini-3.1-flash-lite-image","gemini-2.5-flash-image"]:
+                  try:
+                      im=Image.open(io.BytesIO(scenes.generate(key,scenes.prompt((r,t,pages),0),model=model)))
+                      im.load()
+                      print("::notice::OK "+model+str(im.size))
+                      break
+                  except RuntimeError as e:
+                      print("::notice::"+model+" "+str(e))
+              else: raise RuntimeError("No usable Flash image quota")
           except RuntimeError as e:
               print('::error::'+str(e))
               raise SystemExit(1)
