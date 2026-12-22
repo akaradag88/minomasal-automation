@@ -51,3 +51,48 @@ jobs:
               raise SystemExit("::error::Unexpected model metadata")
           print("::notice::Dedicated key accepted for Gemini 3.1 Flash Image metadata")
           PY
+  trial:
+    needs: access
+    if: github.event_name == 'push' && github.run_attempt == 1
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: python3 -m pip install requests pillow
+      - env:
+          GEMINI_IMAGE_API_KEY: ${{ secrets.GEMINI_IMAGE_API_KEY }}
+        run: |
+          PYTHONPATH=instagram_winter python3 - <<'PY'
+          import os,scenes,requests
+          from pathlib import Path
+          key=os.environ['GEMINI_IMAGE_API_KEY'].strip()
+          r,t,*p=Path('instagram_winter/masallar.txt').read_text().splitlines()[2].split('|')
+          row=r,t,p
+          for m in [scenes.MODEL,'gemini-3.1-flash-lite-image','gemini-2.5-flash-image']:
+              os.environ['GEMINI_IMAGE_MODEL']=m
+              try:
+                  scenes.frames(row,Path('preview'),True)
+                  print('::notice::6 OK '+m)
+                  exit()
+              except RuntimeError as err:
+                  print('::notice::'+m+' '+str(err))
+                  if list(Path('preview').rglob('*.jpg')): raise
+          for m in ['gemini-3-pro-image','gemini-3-pro-image-preview','gemini-3.1-flash-image-preview']:
+              try:
+                  raw=scenes.generate(key,scenes.prompt(row,0),model=m)
+                  Path('preview/pro.png').write_bytes(raw)
+                  print('::notice::1 OK '+m)
+                  exit()
+              except RuntimeError as err:
+                  print('::notice::'+m+' '+str(err))
+          for m in ['gemini-nano-banana-2.1','gemini-nano-banana-3']:
+              res=requests.post('https://generativelanguage.googleapis.com/v1beta/interactions',headers={'x-goog-api-key':key,'Api-Revision':'2026-05-20'},json={'model':m,'input':scenes.prompt(row,0),'store':False,'response_format':{'type':'image','mime_type':'image/jpeg','aspect_ratio':'3:4','image_size':'1K'}},timeout=120,allow_redirects=False)
+              print('::notice::'+m+' HTTP '+str(res.status_code)+' zero='+str('limit: 0' in res.text.lower()))
+              if res.ok: break
+          PY
+      - uses: actions/cache/save@v4
+        if: always() && hashFiles('preview/**') != ''
+        with:
+          path: preview
+          key: lava-${{ github.run_id }}
