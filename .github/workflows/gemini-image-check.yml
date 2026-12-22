@@ -1,4 +1,4 @@
-name: Gemini offline scene tests
+name: Gemini scene tests and model access
 on:
   push:
     branches: [feature/gemini-winter-scenes]
@@ -24,3 +24,30 @@ jobs:
       - run: |
           python -m pip install -r engine/requirements-minomasal.txt -r engine/requirements-book.txt google-api-python-client google-auth google-auth-httplib2
           PYTHONPATH=engine:instagram_winter python -m unittest test_scenes test_guard test_youtube test_leda
+  access:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check dedicated image key without generating content
+        env:
+          IMAGE_KEY: ${{ secrets.GEMINI_IMAGE_API_KEY }}
+        run: |
+          python3 - <<'PY'
+          import os,json,urllib.request,urllib.error
+          key=os.environ["IMAGE_KEY"].strip()
+          if not key:
+              raise SystemExit("::error::GEMINI_IMAGE_API_KEY missing")
+          class NoRedirect(urllib.request.HTTPRedirectHandler):
+              def redirect_request(self,*args): return None
+          model="models/gemini-3.1-flash-image"
+          req=urllib.request.Request("https://generativelanguage.googleapis.com/v1beta/"+model,headers={"x-goog-api-key":key})
+          try:
+              with urllib.request.build_opener(NoRedirect).open(req,timeout=30) as response:
+                  info=json.load(response)
+          except urllib.error.HTTPError as exc:
+              raise SystemExit("::error::Model HTTP "+str(exc.code)) from None
+          except Exception:
+              raise SystemExit("::error::Model connection failed") from None
+          if info.get("name")!=model or "generateContent" not in info.get("supportedGenerationMethods",[]):
+              raise SystemExit("::error::Unexpected model metadata")
+          print("::notice::Dedicated key accepted for Gemini 3.1 Flash Image metadata")
+          PY
