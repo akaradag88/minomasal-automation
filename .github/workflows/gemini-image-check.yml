@@ -1,43 +1,26 @@
-name: Gemini image single scene check
+name: Gemini offline scene tests
 on:
   push:
     branches: [feature/gemini-winter-scenes]
-    paths: [.github/workflows/gemini-image-check.yml]
+    paths: ['instagram_winter/**', '.github/workflows/gemini-image-check.yml', '.github/workflows/instagram-winter.yml']
+  workflow_dispatch:
 permissions:
   contents: read
 jobs:
-  model:
+  check:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 848207470144841338d85fc200b3fde9d20ab875
+          path: engine
+          persist-credentials: false
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install requests pillow
-      - name: Test Lava illustration
-        env:
-          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
-        run: |
-          PYTHONPATH=instagram_winter python - <<'PY'
-          import os,requests,re
-          key=os.getenv('GEMINI_API_KEY', '').strip()
-          if not key:
-              print('::error::GEMINI_API_KEY eksik')
-              raise SystemExit(1)
-          print('::notice::Gemini anahtarı kayıtlı')
-          try:
-              import scenes,io
-              from PIL import Image
-              r,t,*pages=open('instagram_winter/masallar.txt').read().splitlines()[2].split('|')
-              for model in ["gemini-nano-banana-2.1","gemini-nano-banana-3"]:
-                  res=requests.post('https://generativelanguage.googleapis.com/v1beta/interactions',headers={'x-goog-api-key':key,'Api-Revision':'2026-05-20'},json={'model':model,'input':scenes.prompt((r,t,pages),0),'store':False,'response_format':{'type':'image','mime_type':'image/jpeg','aspect_ratio':'3:4','image_size':'1K'}},timeout=120,allow_redirects=False)
-                  zero='limit: 0' in res.text.lower()
-                  print('::notice::'+model+' HTTP '+str(res.status_code)+' zero='+str(zero))
-                  if res.ok: break
-              else: raise RuntimeError("No usable Banana model")
-          except RuntimeError as e:
-              print('::error::'+str(e))
-              raise SystemExit(1)
-          PY
+      - run: |
+          python -m pip install -r engine/requirements-minomasal.txt -r engine/requirements-book.txt google-api-python-client google-auth google-auth-httplib2
+          PYTHONPATH=engine:instagram_winter python -m unittest test_scenes test_guard test_youtube test_leda

@@ -3,6 +3,8 @@
 from datetime import date, timedelta
 from pathlib import Path
 import sys
+import scenes
+from scenes import FLEET
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from minomasal_asset_cache import save
@@ -11,7 +13,7 @@ from minomasal_instagram_book import config, render
 START = date(2026, 12, 21)
 END = date(2027, 2, 1)
 DATA = Path(__file__).with_name("masallar.txt")
-from scenes import FLEET
+
 
 def calendar():
     rows = {}
@@ -180,8 +182,11 @@ def prepare(day, folder):
     timing = leda.timing(wav, [title + ". " + pages[0], *pages[1:]])
     images = folder / "gorseller"
     images.mkdir(parents=True, exist_ok=True)
-    for i in range(len(pages)):
-        draw(calendar()[day][0], day, i, images / f"{i+1:02}.jpg")
+    if scenes.provider() == "gemini":
+        scenes.frames(calendar()[day], folder)
+    else:
+        for i in range(len(pages)):
+            draw(calendar()[day][0], day, i, images / f"{i+1:02}.jpg")
     story = dict(title=title, scenes=[dict(narration=t) for t in pages])
     save(folder / "ses_kesim.json", timing)
     save(folder / "hikaye.json", story)
@@ -235,6 +240,9 @@ def classic_video(folder, story, timing):
 if __name__ == "__main__":
     day = date.fromisoformat(sys.argv[1])
     folder = Path("winter") / day.isoformat()
+    if sys.argv[2] == "illustrate":
+        scenes.frames(calendar()[day], folder, True)
+        sys.exit(0)
     story, timing = prepare(day, folder)
     if sys.argv[2] == "youtube":
         classic_video(folder, story, timing)
