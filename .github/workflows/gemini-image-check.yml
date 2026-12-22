@@ -1,4 +1,4 @@
-name: Gemini image model access (no synthesis)
+name: Gemini image single scene check
 on:
   push:
     branches: [feature/gemini-winter-scenes]
@@ -15,12 +15,12 @@ jobs:
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
-      - run: pip install requests numpy
-      - name: Check model availability without generating audio
+      - run: pip install requests pillow
+      - name: Test Lava illustration
         env:
           GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
         run: |
-          python - <<'PY'
+          PYTHONPATH=instagram_winter python - <<'PY'
           import os,requests,re
           key=os.getenv('GEMINI_API_KEY', '').strip()
           if not key:
@@ -28,12 +28,13 @@ jobs:
               raise SystemExit(1)
           print('::notice::Gemini anahtarı kayıtlı')
           try:
-              response=requests.get('https://generativelanguage.googleapis.com/v1beta/models?pageSize=1000',headers={'x-goog-api-key':key},timeout=30,allow_redirects=False)
-              print('::notice::Gemini HTTP '+str(response.status_code))
-              entries=response.json().get('models',[])
-              print('::notice::IMAGE '+','.join(m['name'] for m in entries if re.fullmatch(r'models/gemini-[a-z0-9.-]*(?:image|banana)[a-z0-9.-]*',m['name'])))
-              response.raise_for_status()
-          except Exception as e:
-              print('::error::'+type(e).__name__)
+              import scenes,io
+              from PIL import Image
+              r,t,*pages=open('instagram_winter/masallar.txt').read().splitlines()[2].split('|')
+              im=Image.open(io.BytesIO(scenes.generate(key,scenes.prompt((r,t,pages),0))))
+              im.load()
+              print('::notice::OK '+str(im.size))
+          except RuntimeError as e:
+              print('::error::'+str(e))
               raise SystemExit(1)
           PY

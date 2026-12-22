@@ -11,16 +11,7 @@ from minomasal_instagram_book import config, render
 START = date(2026, 12, 21)
 END = date(2027, 2, 1)
 DATA = Path(__file__).with_name("masallar.txt")
-FLEET = {
-    "Kepçe": ("Kuki", "#fdb332"),
-    "İtfaiye": ("Lava", "#eb4939"),
-    "Kurtarma": ("Atlas", "#ed8041"),
-    "Polis": ("Poyraz", "#3366be"),
-    "Vinç": ("Vini", "#ffbd42"),
-    "Ambulans": ("Şifa", "#f9f8ec"),
-    "Mikser": ("Miko", "#39aeac"),
-}
-
+from scenes import FLEET
 
 def calendar():
     rows = {}
