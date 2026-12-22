@@ -6,6 +6,7 @@ from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 import requests
+from guard import window
 
 API = "https://graph.facebook.com/v26.0"
 ROOT = Path(__file__).resolve().parent
@@ -20,9 +21,7 @@ def select(now, event):
         return None
     if day.isoformat() == INTRO:
         return INTRO
-    if FIRST <= day <= LAST and now.hour >= 19:
-        return day.isoformat()
-    return None
+    return window(now)
 
 
 def metadata(day):
