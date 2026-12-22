@@ -13,4 +13,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh api "repos/$GITHUB_REPOSITORY/actions/jobs/157822795103/logs" | python -c 'import sys; data=sys.stdin.read().lower(); print("::notice::matches="+",".join(s for s in ["story 32 incomplete","manual reconciliation required","gemini","kota doldu","neuron","4006","http 429","model not found","permission denied","runtimeerror","assertionerror"] if s in data))'
+          gh run view 51108655781 --repo "$GITHUB_REPOSITORY" --log-failed | python -c 'import sys; data=sys.stdin.read().lower(); print("::notice::bytes="+str(len(data))+" matches="+",".join(s for s in ["story 32 incomplete","manual reconciliation required","gemini","kota doldu","neuron","4006","http 429","model not found","permission denied","runtimeerror","assertionerror"] if s in data))'
