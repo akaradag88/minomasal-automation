@@ -21,6 +21,9 @@ jobs:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 90
+    env:
+      MINOMASAL_IMAGE_PROVIDER: ${{ vars.MINOMASAL_IMAGE_PROVIDER || 'local' }}
+      GEMINI_IMAGE_MODEL: ${{ vars.GEMINI_IMAGE_MODEL }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -89,6 +92,26 @@ jobs:
       - id: audio
         if: steps.plan.outputs.ready == 'yes'
         run: test -s "engine/winter/$DAY/leda.json"
+      - uses: actions/cache/restore@v4
+        id: pictures
+        if: steps.plan.outputs.ready == 'yes' && env.MINOMASAL_IMAGE_PROVIDER == 'gemini'
+        with:
+          path: engine/winter/${{ env.DAY }}/illustrations
+          key: art-${{ env.DAY }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: art-${{ env.DAY }}-
+      - name: Illustrate once for both platforms
+        id: illustrate
+        if: steps.pictures.outcome == 'success'
+        working-directory: engine
+        env:
+          GEMINI_IMAGE_API_KEY: ${{ secrets.GEMINI_IMAGE_API_KEY }}
+          GEMINI_API_KEY: ${{ secrets.GEMINI_API_KEY }}
+        run: PYTHONPATH=. python ../instagram_winter/calendar_book.py "$DAY" illustrate
+      - uses: actions/cache/save@v4
+        if: always() && steps.pictures.outcome == 'success' && hashFiles('engine/winter/*/illustrations/**/*.sha256') != ''
+        with:
+          path: engine/winter/${{ env.DAY }}/illustrations
+          key: ${{ steps.pictures.outputs.cache-primary-key }}
       - name: Render classic YouTube video
         id: classic
         if: steps.plan.outputs.yt == 'yes'
@@ -96,7 +119,7 @@ jobs:
         run: PYTHONPATH=. python ../instagram_winter/calendar_book.py "$DAY" youtube
       - name: Render Instagram book
         id: book
-        if: "!cancelled() && steps.audio.outcome == 'success' && steps.plan.outputs.ig == 'yes'"
+        if: "!cancelled() && steps.audio.outcome == 'success' && (env.MINOMASAL_IMAGE_PROVIDER == 'local' || steps.illustrate.outcome == 'success') && steps.plan.outputs.ig == 'yes'"
         working-directory: engine
         run: |
           PYTHONPATH=. python ../instagram_winter/calendar_book.py "$DAY" instagram

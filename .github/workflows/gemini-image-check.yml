@@ -1,0 +1,26 @@
+name: Gemini offline scene tests
+on:
+  push:
+    branches: [feature/gemini-winter-scenes]
+    paths: ['instagram_winter/**', '.github/workflows/gemini-image-check.yml', '.github/workflows/instagram-winter.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@v4
+        with:
+          ref: 848207470144841338d85fc200b3fde9d20ab875
+          path: engine
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - run: |
+          python -m pip install -r engine/requirements-minomasal.txt -r engine/requirements-book.txt google-api-python-client google-auth google-auth-httplib2
+          PYTHONPATH=engine:instagram_winter python -m unittest test_scenes test_guard test_youtube test_leda
