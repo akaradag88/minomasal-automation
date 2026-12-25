@@ -262,10 +262,12 @@ def prepare(day, folder):
     images = folder / "gorseller"
     images.mkdir(parents=True, exist_ok=True)
     role = calendar()[day][0]
-    if title == "Vini ve Yıldızlı Çatı":
+    if day >= date(2026, 12, 25):
         script = Path(__file__).with_name("local3d.py").resolve()
-        digest = hashlib.sha256(script.read_bytes() + str(pages).encode()).hexdigest()
-        marker = images / "vini.sha256"
+        digest = hashlib.sha256(
+            script.read_bytes() + str((role, title, pages)).encode()
+        ).hexdigest()
+        marker = images / "scene.sha256"
         if (
             not marker.exists()
             or marker.read_text() != digest
@@ -282,6 +284,7 @@ def prepare(day, folder):
                     "--",
                     str(images.resolve()),
                     "900",
+                    str((day - START).days),
                 ],
                 check=True,
             )

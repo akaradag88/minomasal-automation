@@ -1,0 +1,21 @@
+name: Winter local art smoke test
+on:
+  pull_request:
+    paths: ['instagram_winter/local3d.py', 'instagram_winter/calendar_book.py', '.github/workflows/winter-local-check.yml']
+permissions:
+  contents: read
+jobs:
+  blender:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y blender
+          for index in 5 6 7 8 9 10 11; do
+            blender -b --python-exit-code 1 -P instagram_winter/local3d.py -- "$RUNNER_TEMP/$index" 120 "$index" 3
+            test -s "$RUNNER_TEMP/$index/04.jpg"
+          done

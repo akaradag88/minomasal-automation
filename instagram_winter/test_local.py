@@ -25,16 +25,17 @@ class LocalArt(unittest.TestCase):
                 thumbs.append(thumb)
 
     def test_both_platforms_share_render(self):
-        day = date(2026, 12, 25)
+        day = date(2026, 12, 26)
         with TemporaryDirectory() as root, patch("leda.verify"), patch(
             "leda.timing", return_value={"total": 32}
         ), patch("calendar_book.subprocess.run") as run:
 
             def render(cmd, check):
                 self.assertEqual(cmd[0], "blender")
+                self.assertEqual(cmd[-1], "5")
                 self.assertTrue(check)
                 for i in range(1, 7):
-                    Image.new("RGB", (20, 26)).save(Path(cmd[-2]) / f"{i:02}.jpg")
+                    Image.new("RGB", (20, 26)).save(Path(cmd[-3]) / f"{i:02}.jpg")
 
             run.side_effect = render
             folder = Path(root)
