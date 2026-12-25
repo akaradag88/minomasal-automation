@@ -1,6 +1,6 @@
 """Istanbul publication window and independent trigger watchdog."""
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from zoneinfo import ZoneInfo
 import json, os, subprocess, sys, time
 
@@ -11,9 +11,8 @@ LAST = date(2027, 2, 1)
 
 def window(now, early=False):
     day = now.date()
-    if now.hour < 6:
-        day -= timedelta(days=1)
-    elif now.hour < (18 if early else 19):
+    # Leave 30 minutes within the hosted runner's six-hour limit.
+    if (now.hour, now.minute) < ((13, 30) if early else (19, 0)):
         return None
     return day.isoformat() if FIRST <= day <= LAST else None
 
@@ -53,7 +52,7 @@ def inspect(day, tags):
 
 
 def watch(now):
-    day = window(now)
+    day = window(now, early=True)
     if not day:
         print("Yayın aralığı dışında")
         return
@@ -103,6 +102,6 @@ if __name__ == "__main__":
     if sys.argv[1] == "watch":
         watch(now)
     if sys.argv[1] == "day":
-        print(window(now, early=os.getenv("GITHUB_EVENT_NAME") == "schedule") or "")
+        print(window(now, early=True) or "")
     if sys.argv[1] == "gate":
         gate(os.environ["DAY"])

@@ -4,7 +4,7 @@ on:
     branches: [main]
     paths: [instagram_winter/leda-preview.txt]
   schedule:
-    - cron: '37 15,17 * 12,1,2 *'
+    - cron: '37 10,12,14,16 * 12,1,2 *'
   workflow_dispatch:
     inputs:
       preview:
@@ -20,7 +20,7 @@ jobs:
   winter:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 355
     env:
       MINOMASAL_IMAGE_PROVIDER: ${{ vars.MINOMASAL_IMAGE_PROVIDER || 'local' }}
       GEMINI_IMAGE_MODEL: ${{ vars.GEMINI_IMAGE_MODEL }}
