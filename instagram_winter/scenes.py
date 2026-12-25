@@ -16,20 +16,6 @@ FLEET = {
 
 
 MODEL = "gemini-3.1-flash-image"
-ROLES = dict(
-    zip(
-        "Kepçe İtfaiye Kurtarma Polis Vinç Ambulans Mikser".split(),
-        [
-            "excavator",
-            "ladder fire truck",
-            "rescue truck",
-            "police car",
-            "mobile crane",
-            "ambulance",
-            "concrete mixer truck",
-        ],
-    )
-)
 SHOTS = [
     "Wide establishing landscape. Show the whole hero in three-quarter view discovering the story's first situation.",
     "Extreme detail of the problem or discovery in its surroundings. Keep the hero outside the frame unless essential.",
@@ -48,15 +34,42 @@ LAVA = [
 ]
 
 
+DETAILS = {
+    "Kepçe": "a sunflower-yellow excavator with two black tracks, a jointed hydraulic arm and a single curved digging bucket",
+    "İtfaiye": "a cherry-red fire truck with a cream cab roof, a silver telescoping ladder on a swivel base and a coiled hose",
+    "Kurtarma": "a tangerine rescue truck with chunky snow tires, a front winch and a compact roof rack",
+    "Polis": "a cobalt-blue and white patrol car with a short rounded hood and a red and blue roof light bar",
+    "Vinç": "a honey-yellow mobile crane with a rounded cab, three axles, black tires, a single telescoping boom and one silver hook on a cable",
+    "Ambulans": "a pearl-white ambulance with a coral side stripe, a raised rear cabin and two blue roof lights",
+    "Mikser": "a mint-teal concrete mixer with a cream spiral on a pear-shaped rotating drum and a short rear chute",
+}
+VINI = [
+    "Wide view from a snowy hillside at sunrise. A small village hall has an empty round mounting socket at the center of its roof ridge. Vini studies it from the courtyard below with curious eyes. A golden five-point star rests on a wooden cradle.",
+    "From beside the wooden cradle, look along the gleaming golden star toward Vini’s eager face. A short red sling joins the top point to the hook. The star is still on the ground.",
+    "Look down from the roof edge. A gust sweeps loose snow sideways. The suspended star twists in its red sling over the empty courtyard. Vini watches with wide, worried eyes, outriggers planted.",
+    "Ground-level side view beside the wooden cradle. The star is resting safely on its supports again. The cable hangs slack. Vini waits patiently as a scarf on a distant fence flutters in the wind.",
+    "At blue hour look up past the softly lit windows. The golden star now glows in the roof socket above the still snowy village. Vini smiles with relief far below, boom retracted, hook empty.",
+    "Close view at the quiet courtyard gate. Vini watches a tiny robin wait for its turn at a feeder, eyes soft and thoughtful. The single mounted star shines out of focus in the distance.",
+]
+
+
 def prompt(row, i):
     role, title, pages = row
     name, color = FLEET[role]
-    shot = (LAVA if title == "Lava ve Uzun Merdiven" else SHOTS)[i]
-    return f"""Create ONE full-bleed portrait picture book illustration, hand-painted gouache, textured paper, luminous snowy Turkish town, warm amber lights and cool blue shadows. No lettering, labels, logos, captions, panels or borders. Keep important details within central 75%.
-Hero identity when visible: {ROLES[role]}, {name}, body {color}, round windshield eyes, smiling bumper, rounded wheels. {('Use attached page ONLY for identical hero design and palette. Completely restage scenery, camera, scale and pose.' if i else '')}
-Full Turkish story for continuity only: {title}. {' '.join(pages)}
-Depict ONLY beat {i+1}: {pages[i]}
-Staging: {shot} Make the event the main subject. Follow the text over generic staging. No unrelated props or spoilers."""
+    shot = {"Lava ve Uzun Merdiven": LAVA, "Vini ve Yıldızlı Çatı": VINI}.get(
+        title, SHOTS
+    )[i]
+    reference = (
+        "If a reference is attached, match only its vehicle design, proportions and palette. Restage the action and camera."
+        if i
+        else ""
+    )
+    return f"""Warm, soft 3D children's storybook illustration, pastel colors, gentle natural light, rounded cute shapes. Vertical 9:16. One full-bleed image with softly shaded toy-like surfaces and a layered winter landscape.
+{shot}
+Character guide when visible: {name} is {DETAILS[role]}, body color {color}, expressive cockpit windshield eyes and a small curved bumper mouth. Keep the same parts, proportions and colors. {reference}
+Turkish story context only: {title}. {' '.join(pages)}
+Illustrate only beat {i+1}: {pages[i]}
+Show this precise action in its own setting. Express the emotion through gaze and posture. Keep key details within the middle 70% of the height for the book crop. No text, no numbers, no lettering, no logos, no watermarks, no captions, no borders or panels."""
 
 
 def generate(key, description, ref=None, model=MODEL):
@@ -78,7 +91,7 @@ def generate(key, description, ref=None, model=MODEL):
                 "contents": [{"role": "user", "parts": parts}],
                 "generationConfig": {
                     "responseModalities": ["TEXT", "IMAGE"],
-                    "imageConfig": {"aspectRatio": "3:4"},
+                    "imageConfig": {"aspectRatio": "9:16"},
                 },
             },
             allow_redirects=False,
@@ -139,7 +152,7 @@ def frames(row, folder, generate_missing=False):
         else:
             raw = path.read_bytes()
         with Image.open(io.BytesIO(raw)) as im:
-            if im.width < 480 or not 0.68 <= im.width / im.height <= 0.82:
+            if im.width < 480 or not 0.53 <= im.width / im.height <= 0.59:
                 raise ValueError("Sahne boyutu uygun değil")
             rgb = im.convert("RGB")
         thumb = rgb.resize((32, 32))

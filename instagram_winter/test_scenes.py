@@ -8,7 +8,7 @@ from calendar_book import calendar
 
 def picture(i):
     b = io.BytesIO()
-    Image.new("RGB", (480, 640), (i * 40, 100, 190)).save(b, "PNG")
+    Image.new("RGB", (504, 896), (i * 40, 100, 190)).save(b, "PNG")
     return b.getvalue()
 
 
@@ -26,6 +26,9 @@ class Scenes(unittest.TestCase):
             for i, page in enumerate(row[2]):
                 desc = scenes.prompt(row, i)
                 self.assertIn(f"beat {i+1}: {page}", desc)
+                self.assertIn("Vertical 9:16", desc)
+                self.assertIn("soft 3D", desc)
+                self.assertIn(scenes.DETAILS[row[0]], desc)
                 prompts.add(desc)
         self.assertEqual(len(prompts), 258)
 
