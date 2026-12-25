@@ -63,8 +63,10 @@ jobs:
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-color-emoji
+          if [[ "$DAY" == 2026-12-25 ]]; then sudo apt-get install -y blender; fi
           python -m pip install -r requirements-minomasal.txt -r requirements-book.txt google-api-python-client google-auth google-auth-httplib2
           PYTHONPATH=. python ../instagram_winter/check.py
+          PYTHONPATH=.:../instagram_winter python -m unittest test_local
       - uses: actions/cache/restore@v4
         if: steps.plan.outputs.ready == 'yes'
         id: voice
