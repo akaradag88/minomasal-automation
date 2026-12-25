@@ -6,14 +6,36 @@ import guard
 
 class WatchTest(unittest.TestCase):
     def test_delayed_schedule(self):
-        for value in ("2026-12-21T19:00", "2026-12-22T01:47", "2026-12-22T05:59"):
+        for value in ("2026-12-21T19:00", "2026-12-21T23:59"):
             self.assertEqual(guard.window(datetime.fromisoformat(value)), "2026-12-21")
-        for value in ("2026-12-21T18:59", "2026-12-22T06:00", "2027-02-02T19:00"):
+        for value in (
+            "2026-12-21T18:59",
+            "2026-12-22T00:00",
+            "2026-12-22T05:59",
+            "2027-02-02T19:00",
+        ):
             self.assertIsNone(guard.window(datetime.fromisoformat(value)))
         self.assertEqual(
             guard.window(datetime(2026, 12, 22, 18, 37), True), "2026-12-22"
         )
-        self.assertEqual(guard.window(datetime(2027, 2, 2, 1, 47)), "2027-02-01")
+        self.assertIsNone(guard.window(datetime(2027, 2, 2, 1, 47)))
+        self.assertIsNone(guard.window(datetime(2026, 12, 25, 13, 29), True))
+        self.assertEqual(
+            guard.window(datetime(2026, 12, 25, 13, 30), True), "2026-12-25"
+        )
+
+    def test_wait_for_evening(self):
+        with patch.object(guard, "datetime", wraps=datetime) as clock, patch.object(
+            guard.time, "sleep"
+        ) as sleep:
+            clock.now.side_effect = [
+                datetime(2026, 12, 25, h, tzinfo=guard.TZ) for h in [14, 19]
+            ]
+            guard.gate("2026-12-25")
+            sleep.assert_called_once_with(18000)
+        with patch.object(guard, "api") as api:
+            guard.watch(datetime(2026, 12, 26, 2))
+            api.assert_not_called()
 
     def test_missing_start(self):
         with patch.object(
