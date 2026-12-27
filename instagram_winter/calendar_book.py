@@ -5,13 +5,14 @@ from pathlib import Path
 import sys
 import subprocess
 import hashlib
+import lesson
 import numpy as np
 from PIL import Image, ImageDraw, ImageFont
 from minomasal_asset_cache import save
 from minomasal_instagram_book import config, render
 
-START = date(2026, 12, 21)
-END = date(2027, 2, 1)
+from guard import FIRST as START, LAST as END
+
 DATA = Path(__file__).with_name("masallar.txt")
 FLEET = {
     "Kepçe": ("Kuki", "#fdb332"),
@@ -31,7 +32,10 @@ def calendar():
         if len(pages) != 6 or role not in FLEET or not all(pages):
             raise ValueError(title)
         rows[START + timedelta(days=i)] = (role, title, pages)
-    if max(rows) != END or len(set(t for _, t, _ in rows.values())) != 43:
+    if (
+        max(rows) != END
+        or len(set(t for _, t, _ in rows.values())) != (END - START).days + 1
+    ):
         raise ValueError("Takvim eksik")
     return rows
 
@@ -265,7 +269,9 @@ def prepare(day, folder):
     if day >= date(2026, 12, 25):
         script = Path(__file__).with_name("local3d.py").resolve()
         digest = hashlib.sha256(
-            script.read_bytes() + str((role, title, pages)).encode()
+            script.read_bytes()
+            + Path(lesson.__file__).read_bytes()
+            + str((day, role, title, pages)).encode()
         ).hexdigest()
         marker = images / "scene.sha256"
         if (
@@ -291,6 +297,8 @@ def prepare(day, folder):
             for i in range(1, 7):
                 with Image.open(images / f"{i:02}.jpg") as frame:
                     frame.verify()
+                if day.month == 2:
+                    lesson.illustrate(images / f"{i:02}.jpg", day.day, i - 1)
             marker.write_text(digest)
     else:
         for i in range(len(pages)):

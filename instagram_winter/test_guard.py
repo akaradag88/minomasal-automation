@@ -9,19 +9,19 @@ class WatchTest(unittest.TestCase):
         for value in ("2026-12-21T19:00", "2026-12-21T23:59"):
             self.assertEqual(guard.window(datetime.fromisoformat(value)), "2026-12-21")
         for value in (
-            "2026-12-21T18:59",
+            "2026-12-21T17:59",
             "2026-12-22T00:00",
             "2026-12-22T05:59",
-            "2027-02-02T19:00",
+            "2027-03-01T18:00",
         ):
             self.assertIsNone(guard.window(datetime.fromisoformat(value)))
         self.assertEqual(
             guard.window(datetime(2026, 12, 22, 18, 37), True), "2026-12-22"
         )
         self.assertIsNone(guard.window(datetime(2027, 2, 2, 1, 47)))
-        self.assertIsNone(guard.window(datetime(2026, 12, 25, 13, 29), True))
+        self.assertIsNone(guard.window(datetime(2026, 12, 25, 12, 29), True))
         self.assertEqual(
-            guard.window(datetime(2026, 12, 25, 13, 30), True), "2026-12-25"
+            guard.window(datetime(2026, 12, 25, 12, 30), True), "2026-12-25"
         )
 
     def test_wait_for_evening(self):
@@ -29,13 +29,28 @@ class WatchTest(unittest.TestCase):
             guard.time, "sleep"
         ) as sleep:
             clock.now.side_effect = [
-                datetime(2026, 12, 25, h, tzinfo=guard.TZ) for h in [14, 19]
+                datetime(2026, 12, 25, h, tzinfo=guard.TZ) for h in [14, 18]
             ]
             guard.gate("2026-12-25")
-            sleep.assert_called_once_with(18000)
+            sleep.assert_called_once_with(14400)
         with patch.object(guard, "api") as api:
             guard.watch(datetime(2026, 12, 26, 2))
             api.assert_not_called()
+
+    def test_rescue(self):
+        early = datetime(2027, 2, 28, 14, 30, tzinfo=guard.TZ)
+        target = early.replace(hour=19)
+        with patch.object(guard, "datetime", wraps=datetime) as clock, patch.object(
+            guard.time, "sleep"
+        ) as sleep, patch.object(guard, "watch") as watch:
+            clock.now.side_effect = [early, early, target]
+            guard.rescue()
+            sleep.assert_called_once_with(18000)
+            self.assertEqual(watch.call_args.args, (target,))
+            clock.now.side_effect = [target, target]
+            guard.rescue()
+            self.assertEqual(watch.call_count, 3)
+            sleep.assert_called_once()
 
     def test_missing_start(self):
         with patch.object(

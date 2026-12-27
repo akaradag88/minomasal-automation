@@ -15,18 +15,20 @@ from hashlib import sha256
 def check():
     rows = calendar()
     icons = DATA.with_name("motif.txt").read_text().splitlines()
-    assert len(icons) == len(rows) == 43 and all(len(x) == 6 for x in icons)
+    assert len(icons) == len(rows) == (END - START).days + 1 and all(
+        len(x) == 6 for x in icons
+    )
     d = ImageDraw.Draw(Image.new("RGB", (1, 1)))
     for day, (role, title, pages) in rows.items():
         assert reels.metadata(str(day)) == (title, pages[-1])
         lines(d, title, 774, 94)
         for text in pages:
             lines(d, text, 804, 54)
-        for h in [18, 19, 21]:
+        for h in [17, 18, 19, 21]:
             now = datetime.fromisoformat(str(day)).replace(hour=h)
-            assert reels.select(now, "schedule") == (str(day) if h >= 19 else None)
+            assert reels.select(now, "schedule") == (str(day) if h >= 18 else None)
             assert reels.select(now, "push") is None
-    assert reels.select(datetime(2027, 2, 2, 19), "schedule") is None
+    assert reels.select(datetime(2027, 3, 1, 18), "schedule") is None
     assert reels.select(datetime(2026, 12, 20, 21), "push") == reels.INTRO
     with tempfile.TemporaryDirectory() as td, patch.dict(
         os.environ, INSTAGRAM_ACCESS_TOKEN="mock", INSTAGRAM_USER_ID="1"
@@ -67,7 +69,7 @@ def check():
         ]
         with patch.object(reels.time, "sleep"):
             assert reels.upload(file, reels.INTRO) == "78"
-    print("43 days, 258 pages, date guards and mocked 3000ms upload PASS")
+    print("70 days, 420 pages, date guards and mocked 3000ms upload PASS")
 
 
 if __name__ == "__main__":
