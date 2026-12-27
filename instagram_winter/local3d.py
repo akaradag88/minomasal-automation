@@ -533,9 +533,9 @@ for i in map(int, args[3:] or range(6)):
     vehicle(i)
     if not original:
         road(i)
-    if index > 5:
+    if 5 < index < 42:
         scenery(i)
-    elif i == 5:
+    elif index <= 5 and i == 5:
         bird()
     light((-5, -5, 9), 510 if night else 1350, "ffdeac", 6)
     light((4, 4, 8), 690 if night else 1100, "96beff" if night else "ffcf84", 4)

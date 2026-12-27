@@ -6,19 +6,19 @@ import json, os, subprocess, sys, time
 
 TZ = ZoneInfo("Europe/Istanbul")
 FIRST = date(2026, 12, 21)
-LAST = date(2027, 2, 1)
+LAST = date(2027, 2, 28)
 
 
 def window(now, early=False):
     day = now.date()
     # Leave 30 minutes within the hosted runner's six-hour limit.
-    if (now.hour, now.minute) < ((13, 30) if early else (19, 0)):
+    if (now.hour, now.minute) < ((12, 30) if early else (18, 0)):
         return None
     return day.isoformat() if FIRST <= day <= LAST else None
 
 
 def gate(day):
-    target = datetime.fromisoformat(day).replace(tzinfo=TZ, hour=19)
+    target = datetime.fromisoformat(day).replace(tzinfo=TZ, hour=18)
     now = datetime.now(TZ)
     if window(now, early=True) != day:
         raise RuntimeError("Yayın aralığı dışında")
@@ -49,6 +49,21 @@ def inspect(day, tags):
         else:
             missing.append(platform)
     return missing, unclear
+
+
+def rescue():
+    now = datetime.now(TZ)
+    day = window(now, early=True)
+    if not day:
+        return
+    target = now.replace(hour=19, minute=30, second=0, microsecond=0)
+    if now < target:
+        # Keep the preparation watchdog, then check receipts at 19:30.
+        watch(now)
+        time.sleep(max(0, (target - datetime.now(TZ)).total_seconds()))
+    current = datetime.now(TZ)
+    if window(current) == day and current >= target:
+        watch(current)
 
 
 def watch(now):
@@ -99,6 +114,8 @@ def watch(now):
 
 if __name__ == "__main__":
     now = datetime.now(TZ)
+    if sys.argv[1] == "rescue":
+        rescue()
     if sys.argv[1] == "watch":
         watch(now)
     if sys.argv[1] == "day":

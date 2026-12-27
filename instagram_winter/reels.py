@@ -6,12 +6,10 @@ from pathlib import Path
 from urllib.parse import urlparse
 from zoneinfo import ZoneInfo
 import requests
-from guard import window
+from guard import window, FIRST, LAST
 
 API = "https://graph.facebook.com/v26.0"
 ROOT = Path(__file__).resolve().parent
-FIRST = date(2026, 12, 21)
-LAST = date(2027, 2, 1)
 INTRO = "2026-12-20"
 
 
@@ -28,7 +26,7 @@ def metadata(day):
     if day == INTRO:
         return "Kıskanç Küçük Kedi", "Kitty kıskanınca ne yaptı? 🐾"
     idx = (date.fromisoformat(day) - FIRST).days
-    if not 0 <= idx < 43:
+    if not 0 <= idx <= (LAST - FIRST).days:
         raise ValueError("Takvim dışı")
     role, title, *pages = (
         (ROOT / "masallar.txt").read_text().splitlines()[idx].split("|")

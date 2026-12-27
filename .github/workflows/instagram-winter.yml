@@ -4,7 +4,8 @@ on:
     branches: [main]
     paths: [instagram_winter/leda-preview.txt]
   schedule:
-    - cron: '37 10,12,14,16 * 12,1,2 *'
+    - cron: '37 9,11,13 * 12,1,2 *'
+    - cron: '0 15 * 12,1,2 *'
   workflow_dispatch:
     inputs:
       preview:
@@ -37,7 +38,7 @@ jobs:
           python -m pip install requests
           if [[ "$PREVIEW" == true ]]; then
             day=$(TZ=Europe/Istanbul date +%F)
-            if [[ "$day" < 2026-12-21 || "$day" > 2027-02-01 ]]; then exit 0; fi
+            if [[ "$day" < 2026-12-21 || "$day" > 2027-02-28 ]]; then exit 0; fi
           else
             day=$(python instagram_winter/guard.py day)
             test -n "$day" || exit 0
@@ -65,7 +66,7 @@ jobs:
           sudo apt-get install -y ffmpeg fonts-dejavu-core fonts-noto-color-emoji blender
           python -m pip install -r requirements-minomasal.txt -r requirements-book.txt google-api-python-client google-auth google-auth-httplib2
           PYTHONPATH=. python ../instagram_winter/check.py
-          PYTHONPATH=.:../instagram_winter python -m unittest test_local
+          PYTHONPATH=.:../instagram_winter python -m unittest test_local test_guard test_lesson
       - uses: actions/cache/restore@v4
         if: steps.plan.outputs.ready == 'yes'
         id: voice
@@ -102,7 +103,7 @@ jobs:
         run: |
           PYTHONPATH=. python ../instagram_winter/calendar_book.py "$DAY" instagram
           mv "winter/$DAY/output" ../output
-      - name: Wait for 19.00 Istanbul
+      - name: Wait for 18.00 Istanbul
         id: gate
         if: "!cancelled() && steps.audio.outcome == 'success' && steps.plan.outputs.live == 'yes'"
         run: python instagram_winter/guard.py gate
