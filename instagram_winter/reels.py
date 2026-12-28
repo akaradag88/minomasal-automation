@@ -55,7 +55,21 @@ def meta_request(method, url, token, **kwargs):
     return result
 
 
+class ProcessingTimeout(RuntimeError):
+    pass
+
+
 def upload(file, day):
+    try:
+        return transfer(file, day, compact=False)
+    except ProcessingTimeout:
+        # Only unpublished containers can reach this path. A new container
+        # gets one smaller upload. Publishing still requires a reservation.
+        print("::warning::Meta işlemeyi tamamlamadı, daha küçük dosya deneniyor")
+        return transfer(file, day, compact=True)
+
+
+def transfer(file, day, compact):
     title, question = metadata(day)
     report = json.loads(file.with_name("render_report.json").read_text())
     if (
@@ -68,7 +82,26 @@ def upload(file, day):
         or hashlib.sha256(file.read_bytes()).hexdigest() != report["sha256"]
     ):
         raise RuntimeError("Geçersiz video")
-    # Keep every H.264 packet intact. Leave headroom under the 128 kbit/s AAC target.
+    video = (
+        [
+            "-c:v",
+            "libx264",
+            "-preset",
+            "veryfast",
+            "-vf",
+            "scale=720:1280",
+            "-pix_fmt",
+            "yuv420p",
+            "-crf",
+            "23",
+            "-maxrate",
+            "1700k",
+            "-bufsize",
+            "3400k",
+        ]
+        if compact
+        else ["-c:v", "copy"]
+    )
     original = file
     file = original.with_name("reels.mp4")
     subprocess.run(
@@ -83,8 +116,7 @@ def upload(file, day):
             "0:v:0",
             "-map",
             "0:a:0",
-            "-c:v",
-            "copy",
+            *video,
             "-c:a",
             "aac",
             "-b:a",
@@ -157,7 +189,7 @@ def upload(file, day):
             raise RuntimeError(f"Meta yükleme HTTP {r.status_code}, {status}")
         retriable = reply.get("debug_info", {}).get("retriable") is True
         print(f"::warning::Meta HTTP {r.status_code}, {status}, retriable={retriable}")
-    for _ in range(12):
+    for _ in range(3 if not r.ok and r.status_code == 400 else 12):
         detail = meta_request(
             "GET", f"{API}/{container}", token, params={"fields": "status_code,status"}
         )
@@ -169,7 +201,7 @@ def upload(file, day):
             raise RuntimeError("Instagram durumu " + status + " kod " + ",".join(codes))
         time.sleep(25)
     else:
-        raise RuntimeError("İşleme zaman aşımı")
+        raise ProcessingTimeout("İşleme zaman aşımı")
     return container
 
 
