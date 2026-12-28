@@ -35,3 +35,20 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 instagram_winter/guard.py rescue
+  seed:
+    needs: watch
+    if: "!cancelled() && github.ref == 'refs/heads/main'"
+    concurrency:
+      group: minomasal-seed-tomorrow
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Ensure one timer for tomorrow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 instagram_winter/guard.py seed

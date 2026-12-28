@@ -130,3 +130,32 @@ class WatchTest(unittest.TestCase):
             with self.assertRaises(RuntimeError):
                 guard.watch(datetime(2026, 12, 28, 19, 30))
             self.assertEqual(api.call_count, 2)
+
+    def test_seed_once_and_stop_at_calendar_end(self):
+        with patch.object(
+            guard,
+            "api",
+            side_effect=[
+                {"workflow_runs": []},
+                {},
+                {
+                    "workflow_runs": [
+                        dict(display_title="Winter timer 2027-01-01", status="waiting")
+                    ]
+                },
+            ],
+        ) as api:
+            guard.seed(datetime(2026, 12, 31, 19, 29))
+            guard.seed(datetime(2027, 2, 28, 19, 30))
+            api.assert_not_called()
+            guard.seed(datetime(2026, 12, 31, 19, 30))
+            self.assertIn("inputs[day]=2027-01-01", api.call_args.args)
+            guard.seed(datetime(2026, 12, 31, 22, 30))
+            self.assertEqual(api.call_count, 3)
+
+    def test_timer_date(self):
+        with patch.object(guard, "rescue") as rescue:
+            with self.assertRaises(RuntimeError):
+                guard.timer(datetime(2027, 1, 2, 15, 30), "2027-01-01")
+            guard.timer(datetime(2027, 1, 1, 15, 30), "2027-01-01")
+            rescue.assert_called_once()

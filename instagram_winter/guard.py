@@ -1,6 +1,6 @@
 """Istanbul publication window and independent trigger watchdog."""
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from zoneinfo import ZoneInfo
 import json, os, subprocess, sys, time
 
@@ -49,6 +49,36 @@ def inspect(day, tags):
         else:
             missing.append(platform)
     return missing, unclear
+
+
+TIMER = "actions/workflows/winter-timer.yml"
+
+
+def seed(now):
+    tomorrow = now.date() + timedelta(days=1)
+    if not (FIRST <= tomorrow <= LAST) or (now.hour, now.minute) < (19, 30):
+        return
+    runs = api(TIMER + "/runs?branch=main&per_page=30")["workflow_runs"]
+    title = f"Winter timer {tomorrow}"
+    if any(r["display_title"] == title and r["status"] != "completed" for r in runs):
+        print(f"::notice::{tomorrow} sayacı zaten kurulu")
+        return
+    api(
+        TIMER + "/dispatches",
+        "--method",
+        "POST",
+        "-f",
+        "ref=main",
+        "-f",
+        f"inputs[day]={tomorrow}",
+    )
+    print(f"::notice::{tomorrow} sayacı başlatıldı")
+
+
+def timer(now, target):
+    if target != now.date().isoformat() or not window(now, early=True):
+        raise RuntimeError("Sayaç tarihi veya saati uygun değil")
+    rescue()
 
 
 def arm():
@@ -138,6 +168,10 @@ def watch(now):
 
 if __name__ == "__main__":
     now = datetime.now(TZ)
+    if sys.argv[1] == "seed":
+        seed(now)
+    if sys.argv[1] == "timer":
+        timer(now, os.environ["TIMER_DAY"])
     if sys.argv[1] == "arm":
         arm()
     if sys.argv[1] == "rescue":
