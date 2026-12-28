@@ -1,0 +1,45 @@
+name: MinoMasal • Ertesi gün sayacı
+run-name: Winter timer ${{ inputs.day }}
+on:
+  workflow_dispatch:
+    inputs:
+      day:
+        description: İstanbul yayın tarihi (YYYY-MM-DD)
+        required: true
+        type: string
+permissions:
+  contents: read
+  actions: write
+jobs:
+  countdown:
+    if: github.ref == 'refs/heads/main'
+    environment: minomasal-next-day
+    runs-on: ubuntu-latest
+    timeout-minutes: 340
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Check preparation and receipts on the intended day
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TIMER_DAY: ${{ inputs.day }}
+        run: python3 instagram_winter/guard.py timer
+  seed:
+    needs: countdown
+    if: "!cancelled() && github.ref == 'refs/heads/main'"
+    concurrency:
+      group: minomasal-seed-tomorrow
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Ensure one timer for tomorrow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 instagram_winter/guard.py seed

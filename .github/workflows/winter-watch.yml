@@ -1,7 +1,8 @@
 name: MinoMasal • Yayın denetimi
 on:
   schedule:
-    # UTC. Pre-arm at 14:30 TR in case GitHub delays the 19:30 trigger.
+    # UTC. Morning starts absorb delayed cron delivery before the 18:00 TR gate.
+    - cron: '47 2,5,7,9,13 * 12,1,2 *'
     - cron: '30 11,16,17,19 * 12,1,2 *'
   workflow_dispatch:
 permissions:
@@ -11,15 +12,43 @@ concurrency:
   group: winter-watch
   cancel-in-progress: false
 jobs:
-  watch:
+  arm:
     if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
-    timeout-minutes: 330
+    timeout-minutes: 350
     steps:
       - uses: actions/checkout@v4
         with:
           persist-credentials: false
-      - name: Check trigger and platform receipts
+      - name: Hold early trigger until 14.15 Istanbul
+        run: python3 instagram_winter/guard.py arm
+  watch:
+    needs: arm
+    if: "!cancelled() && github.ref == 'refs/heads/main'"
+    runs-on: ubuntu-latest
+    timeout-minutes: 350
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Check preparation and platform receipts through 19.30 Istanbul
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 instagram_winter/guard.py rescue
+  seed:
+    needs: watch
+    if: "!cancelled() && github.ref == 'refs/heads/main'"
+    concurrency:
+      group: minomasal-seed-tomorrow
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - name: Ensure one timer for tomorrow
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 instagram_winter/guard.py seed

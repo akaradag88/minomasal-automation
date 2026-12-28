@@ -37,20 +37,36 @@ class WatchTest(unittest.TestCase):
             guard.watch(datetime(2026, 12, 26, 2))
             api.assert_not_called()
 
-    def test_rescue(self):
-        early = datetime(2027, 2, 28, 14, 30, tzinfo=guard.TZ)
-        target = early.replace(hour=19)
+    def test_early_arm(self):
         with patch.object(guard, "datetime", wraps=datetime) as clock, patch.object(
             guard.time, "sleep"
-        ) as sleep, patch.object(guard, "watch") as watch:
-            clock.now.side_effect = [early, early, target]
+        ) as sleep:
+            clock.now.return_value = datetime(2026, 12, 29, 8, 47, tzinfo=guard.TZ)
+            guard.arm()
+            sleep.assert_called_once_with(328 * 60)
+
+    def test_rescue(self):
+        start = datetime(2027, 2, 28, 14, 15, tzinfo=guard.TZ)
+        with patch.object(guard, "datetime", wraps=datetime) as clock, patch.object(
+            guard.time, "sleep"
+        ) as sleep, patch.object(guard, "watch") as check:
+            clock.now.return_value = start
+
+            def advance(seconds):
+                from datetime import timedelta
+
+                clock.now.return_value += timedelta(seconds=seconds)
+
+            sleep.side_effect = advance
             guard.rescue()
-            sleep.assert_called_once_with(18000)
-            self.assertEqual(watch.call_args.args, (target,))
-            clock.now.side_effect = [target, target]
+            self.assertEqual(
+                [r.args[0].strftime("%H:%M") for r in check.call_args_list],
+                ["14:15", "17:35", "18:15", "19:30"],
+            )
+            clock.now.return_value = start.replace(hour=23)
             guard.rescue()
-            self.assertEqual(watch.call_count, 3)
-            sleep.assert_called_once()
+            self.assertEqual(check.call_count, 5)
+            self.assertEqual(sleep.call_count, 3)
 
     def test_missing_start(self):
         with patch.object(
@@ -91,3 +107,55 @@ class WatchTest(unittest.TestCase):
         ) as api:
             guard.watch(datetime(2026, 12, 22, 20))
             self.assertEqual(api.call_count, 2)
+
+    def test_delayed_recovery_single_platform(self):
+        now = datetime(2026, 12, 28, 23, 18, tzinfo=guard.TZ)
+        tags = [{"ref": "refs/tags/minomasal-sent-youtube-2026-12-28"}]
+        with patch.object(guard, "datetime", wraps=datetime) as clock, patch.object(
+            guard, "api", side_effect=[tags, {"workflow_runs": []}, {}]
+        ) as api, patch.object(guard.time, "sleep") as wait:
+            clock.now.return_value = now
+            guard.rescue()
+            wait.assert_not_called()
+            self.assertIn("inputs[preview]=false", api.call_args.args)
+
+    def test_no_dispatch_when_both_reserved(self):
+        tags = [
+            {"ref": f"refs/tags/minomasal-{prefix}winter-2026-12-28"}
+            for prefix in ("yt-", "")
+        ]
+        with patch.object(
+            guard, "api", side_effect=[tags, {"workflow_runs": []}]
+        ) as api:
+            with self.assertRaises(RuntimeError):
+                guard.watch(datetime(2026, 12, 28, 19, 30))
+            self.assertEqual(api.call_count, 2)
+
+    def test_seed_once_and_stop_at_calendar_end(self):
+        with patch.object(
+            guard,
+            "api",
+            side_effect=[
+                {"workflow_runs": []},
+                {},
+                {
+                    "workflow_runs": [
+                        dict(display_title="Winter timer 2027-01-01", status="waiting")
+                    ]
+                },
+            ],
+        ) as api:
+            guard.seed(datetime(2026, 12, 31, 19, 29))
+            guard.seed(datetime(2027, 2, 28, 19, 30))
+            api.assert_not_called()
+            guard.seed(datetime(2026, 12, 31, 19, 30))
+            self.assertIn("inputs[day]=2027-01-01", api.call_args.args)
+            guard.seed(datetime(2026, 12, 31, 22, 30))
+            self.assertEqual(api.call_count, 3)
+
+    def test_timer_date(self):
+        with patch.object(guard, "rescue") as rescue:
+            with self.assertRaises(RuntimeError):
+                guard.timer(datetime(2027, 1, 2, 15, 30), "2027-01-01")
+            guard.timer(datetime(2027, 1, 1, 15, 30), "2027-01-01")
+            rescue.assert_called_once()
