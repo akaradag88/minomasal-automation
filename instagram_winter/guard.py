@@ -51,19 +51,43 @@ def inspect(day, tags):
     return missing, unclear
 
 
+def arm():
+    now = datetime.now(TZ)
+    if FIRST <= now.date() <= LAST and (now.hour, now.minute) >= (8, 45):
+        when = now.replace(hour=14, minute=15, second=0, microsecond=0)
+        if when > now:
+            print(f"::notice::{now.date()} denetim 14.15 için hazır", flush=True)
+            time.sleep((when - now).total_seconds())
+
+
 def rescue():
     now = datetime.now(TZ)
     day = window(now, early=True)
     if not day:
         return
-    target = now.replace(hour=19, minute=30, second=0, microsecond=0)
-    if now < target:
-        # Keep the preparation watchdog, then check receipts at 19:30.
-        watch(now)
-        time.sleep(max(0, (target - datetime.now(TZ)).total_seconds()))
-    current = datetime.now(TZ)
-    if window(current) == day and current >= target:
-        watch(current)
+    # Every checkpoint uses fresh receipts. A delayed job checks immediately
+    # and skips past times. Stop before crossing midnight.
+    deadlines = [
+        now.replace(hour=h, minute=m, second=0, microsecond=0)
+        for h, m in [(17, 35), (18, 15), (19, 30)]
+    ]
+    for target in [now] + [
+        t for t in deadlines if t > now and (t - now).total_seconds() <= 19800
+    ]:
+        current = datetime.now(TZ)
+        if current < target:
+            time.sleep((target - current).total_seconds())
+            current = datetime.now(TZ)
+        if window(current, early=True) != day:
+            return
+        try:
+            watch(current)
+        except subprocess.CalledProcessError:
+            if target == deadlines[-1] or current >= deadlines[-1]:
+                raise
+            print(
+                "::warning::GitHub denetimi başarısız, sonraki kontrolde tekrar denenecek"
+            )
 
 
 def watch(now):
@@ -114,6 +138,8 @@ def watch(now):
 
 if __name__ == "__main__":
     now = datetime.now(TZ)
+    if sys.argv[1] == "arm":
+        arm()
     if sys.argv[1] == "rescue":
         rescue()
     if sys.argv[1] == "watch":
